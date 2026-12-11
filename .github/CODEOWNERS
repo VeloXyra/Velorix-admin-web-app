@@ -1,0 +1,3 @@
+* @velorix-esports/core-admins
+/firestore.rules @velorix-esports/security
+/firebase-blueprint.json @velorix-esports/security

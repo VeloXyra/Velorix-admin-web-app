@@ -1,0 +1,244 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Local Vercel Geist Variable Webfonts */
+@font-face {
+  font-family: 'Geist';
+  src: url('../geist-font/Geist/webfonts/Geist[wght].woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('../geist-font/Geist/webfonts/Geist-Italic[wght].woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../geist-font/GeistMono/webfonts/GeistMono[wght].woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../geist-font/GeistMono/webfonts/GeistMono-Italic[wght].woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --font-display: 'Geist', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Geist', system-ui, -apple-system, sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Geist Design System — Light Mode Tokens (Zero Blues) */
+    --ds-background-100: #ffffff;
+    --ds-background-200: #fafafa;
+    --ds-gray-100: #f2f2f2;
+    --ds-gray-200: #ebebeb;
+    --ds-gray-300: #e6e6e6;
+    --ds-gray-400: #ebebeb;
+    --ds-gray-500: #c9c9c9;
+    --ds-gray-600: #a8a8a8;
+    --ds-gray-700: #8f8f8f;
+    --ds-gray-800: #7d7d7d;
+    --ds-gray-900: #666666;
+    --ds-gray-1000: #171717;
+    --ds-contrast-bg: #171717;
+    --ds-contrast-hover: #383838;
+    --ds-contrast-fg: #ffffff;
+    --ds-gray-alpha-200: rgba(0, 0, 0, 0.08);
+    --ds-shadow-menu: 0 4px 16px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.08);
+    --ds-shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  }
+
+  .dark {
+    /* Geist Design System — Pure Black Dark Mode Tokens (Zero Blues) */
+    --ds-background-100: #000000;
+    --ds-background-200: #0a0a0a;
+    --ds-gray-100: #1a1a1a;
+    --ds-gray-200: #1f1f1f;
+    --ds-gray-300: #292929;
+    --ds-gray-400: #2e2e2e;
+    --ds-gray-500: #454545;
+    --ds-gray-600: #666666;
+    --ds-gray-700: #878787;
+    --ds-gray-800: #7d7d7d;
+    --ds-gray-900: #a1a1a1;
+    --ds-gray-1000: #ededed;
+    --ds-contrast-bg: #ededed;
+    --ds-contrast-hover: #cccccc;
+    --ds-contrast-fg: #0a0a0a;
+    --ds-gray-alpha-200: rgba(255, 255, 255, 0.09);
+    --ds-shadow-menu: 0 10px 32px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.14);
+    --ds-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+
+  html {
+    font-family: var(--font-sans);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--ds-background-100);
+    color: var(--ds-gray-1000);
+    font-feature-settings: "rlig" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  h1 {
+    letter-spacing: -0.035em;
+  }
+
+  .font-mono, .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Geist Surface & Interactive Primitives */
+.geist-card {
+  background-color: var(--ds-background-100);
+  border: 1px solid var(--ds-gray-400);
+}
+
+.geist-card-interactive {
+  background-color: var(--ds-background-100);
+  border: 1px solid var(--ds-gray-400);
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.geist-card-interactive:hover {
+  background-color: var(--ds-background-200);
+  border-color: var(--ds-gray-500);
+}
+
+.geist-surface-2 {
+  background-color: var(--ds-background-200);
+}
+
+.geist-btn-primary {
+  background-color: var(--ds-contrast-bg);
+  color: var(--ds-contrast-fg);
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.geist-btn-primary:hover:not(:disabled) {
+  background-color: var(--ds-contrast-hover);
+}
+
+.geist-btn-secondary {
+  background-color: var(--ds-background-100);
+  border: 1px solid var(--ds-gray-400);
+  color: var(--ds-gray-1000);
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.geist-btn-secondary:hover:not(:disabled) {
+  background-color: var(--ds-gray-100);
+  border-color: var(--ds-gray-500);
+}
+
+.geist-btn-secondary:active:not(:disabled) {
+  background-color: var(--ds-gray-200);
+}
+
+.geist-input {
+  background-color: var(--ds-background-200);
+  border: 1px solid var(--ds-gray-400);
+  color: var(--ds-gray-1000);
+  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.geist-input:hover {
+  border-color: var(--ds-gray-500);
+}
+
+.geist-input:focus {
+  outline: none;
+  background-color: var(--ds-background-100);
+  border-color: var(--ds-gray-600);
+  box-shadow: 0 0 0 2px var(--ds-gray-alpha-200);
+}
+
+.geist-shadow-menu {
+  box-shadow: var(--ds-shadow-menu);
+}
+
+.geist-shadow-modal {
+  box-shadow: var(--ds-shadow-modal);
+}
+
+.velorix-tactical-grid {
+  background-image:
+    linear-gradient(to right, rgba(115, 115, 115, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(115, 115, 115, 0.16) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+}
+
+@keyframes navBlurMorph {
+  0% {
+    opacity: 0.45;
+    filter: blur(4px);
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 0.8;
+    filter: blur(2.5px);
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1);
+  }
+}
+
+.nav-icon-morph {
+  animation: navBlurMorph 280ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes labelSlideIn {
+  0% {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0px);
+  }
+}
+
+.nav-label-enter {
+  animation: labelSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-icon-morph,
+  .nav-label-enter {
+    animation: none;
+  }
+}

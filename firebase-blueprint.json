@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "GlobalAppState": {
+      "title": "GlobalAppState",
+      "description": "Single Source of Truth sync payload broadcast to Android clients on every admin mutation.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["ADMIN_PANEL", "SYSTEM"] },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "affectedUserId": { "type": "string", "maxLength": 128 },
+        "lastUpdatedAt": { "type": "integer" },
+        "version": { "type": "integer" }
+      },
+      "required": ["eventId", "eventType", "source", "lastUpdatedAt", "version"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Global platform configuration, maintenance killswitch, UPI settings, and OTA metadata.",
+      "type": "object",
+      "properties": {
+        "isMaintenance": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 500 },
+        "maintenanceUntil": { "type": "string", "maxLength": 64 },
+        "allowedAdminUids": { "type": "array" },
+        "upiId": { "type": "string", "maxLength": 128 },
+        "upiMerchantName": { "type": "string", "maxLength": 128 },
+        "forceUpdate": { "type": "boolean" },
+        "latestVersion": { "type": "string", "maxLength": 32 },
+        "apkDownloadUrl": { "type": "string", "maxLength": 512 },
+        "otaPatchVersion": { "type": "string", "maxLength": 32 },
+        "otaPatchNotes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["isMaintenance", "upiId", "upiMerchantName", "latestVersion", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized Velorix Admin RBAC profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 256 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "TOURNAMENT_ADMIN", "FINANCE_ADMIN", "SUPPORT_MODERATOR"] },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["uid", "email", "role", "displayName", "createdAt"]
+    },
+    "AnnouncementBanner": {
+      "title": "AnnouncementBanner",
+      "description": "Structured Android Home Board UI announcement card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 280 },
+        "description": { "type": "string", "maxLength": 500 },
+        "ctaText": { "type": "string", "maxLength": 48 },
+        "category": { "type": "string", "enum": ["ANNOUNCEMENT", "BROADCAST", "ALERT", "NOTICE"] },
+        "badgeText": { "type": "string", "maxLength": 32 },
+        "actionType": { "type": "string", "enum": ["TOURNAMENT", "WALLET", "NOTIFICATIONS", "URL"] },
+        "targetId": { "type": "string", "maxLength": 512 },
+        "active": { "type": "boolean" },
+        "order": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "title", "category", "badgeText", "actionType", "active", "order", "updatedAt"]
+    },
+    "BroadcastNotification": {
+      "title": "BroadcastNotification",
+      "description": "Broadcast notification pushed to Android clients.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "type": { "type": "string", "enum": ["ANNOUNCEMENT", "BROADCAST", "SYSTEM", "UPDATE"] },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" },
+        "timestamp": { "type": "integer" }
+      },
+      "required": ["id", "title", "message", "type", "isRead", "timestamp"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Free Fire esports tournament with T-15 room credentials and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD", "CLASH_SQUAD"] },
+        "map": { "type": "string", "enum": ["Bermuda", "Purgatory", "Kalahari", "Alpine", "NeXTerra"] },
+        "entryFee": { "type": "number" },
+        "prizePool": { "type": "number" },
+        "maxSlots": { "type": "integer" },
+        "filledSlots": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "UPCOMING", "LOBBY_LOCKED", "LIVE", "VERIFICATION", "COMPLETED", "CANCELLED"] },
+        "scheduledAt": { "type": "integer" },
+        "roomId": { "type": "string", "maxLength": 64 },
+        "roomPass": { "type": "string", "maxLength": 64 },
+        "tieBreakMode": { "type": "string", "enum": ["SPLIT_TIED_POOL", "KILL_TIEBREAKER"] },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "title", "mode", "map", "entryFee", "prizePool", "maxSlots", "filledSlots", "status", "scheduledAt", "tieBreakMode", "updatedAt"]
+    },
+    "RosterPlayer": {
+      "title": "RosterPlayer",
+      "description": "Registered Free Fire player inside an admin match roster.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inGameName": { "type": "string", "maxLength": 64 },
+        "freeFireId": { "type": "string", "maxLength": 32 },
+        "slotNumber": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "prizeWon": { "type": "number" },
+        "joinedAt": { "type": "integer" }
+      },
+      "required": ["uid", "inGameName", "freeFireId", "slotNumber", "joinedAt"]
+    },
+    "TournamentHistory": {
+      "title": "TournamentHistory",
+      "description": "Settled tournament standings and payout ledger.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "tieBreakMode": { "type": "string", "enum": ["SPLIT_TIED_POOL", "KILL_TIEBREAKER"] },
+        "standings": { "type": "array" },
+        "totalPayout": { "type": "number" },
+        "settledAt": { "type": "integer" }
+      },
+      "required": ["tournamentId", "title", "tieBreakMode", "standings", "totalPayout", "settledAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "VeloRix player profile and match history summary.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "username": { "type": "string", "maxLength": 64 },
+        "inGameName": { "type": "string", "maxLength": 64 },
+        "freeFireId": { "type": "string", "maxLength": 32 },
+        "walletBalance": { "type": "number" },
+        "tokens": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "BANNED"] },
+        "vpnWarning": { "type": "boolean" },
+        "ageVerified": { "type": "boolean" },
+        "legalConsentAccepted": { "type": "boolean" },
+        "legalConsentTimestamp": { "type": "integer" },
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["uid", "username", "inGameName", "walletBalance", "status", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Wallet escrow transaction formatted for Android Tactile Receipt Printer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["DEPOSIT", "WITHDRAWAL", "ENTRY_FEE", "PRIZE", "REFUND", "BONUS"] },
+        "status": { "type": "string", "enum": ["COMPLETED", "PENDING", "FAILED", "REJECTED"] },
+        "detail": { "type": "string", "maxLength": 280 },
+        "utrNumber": { "type": "string", "maxLength": 64 },
+        "timestamp": { "type": "integer" }
+      },
+      "required": ["id", "userId", "amount", "type", "status", "detail", "timestamp"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Unified Request Hub ticket (VRX-XXXXXX).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketCode": { "type": "string", "maxLength": 32 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["PAYMENT", "MATCH_DISPUTE", "CHEAT_REPORT", "ACCOUNT", "FEEDBACK"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN REVIEW", "RESOLVED"] },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "ticketCode", "userId", "userName", "subject", "category", "status", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time participant-admin chat message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderRole": { "type": "string", "enum": ["ADMIN", "PLAYER"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "timestamp": { "type": "integer" }
+      },
+      "required": ["id", "senderId", "senderName", "senderRole", "text", "timestamp"]
+    },
+    "DpdpDeletionRequest": {
+      "title": "DpdpDeletionRequest",
+      "description": "DPDP Act 2023 user account deletion request.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 280 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "COMPLETED", "REJECTED"] },
+        "requestedAt": { "type": "integer" }
+      },
+      "required": ["uid", "username", "status", "requestedAt"]
+    },
+    "DpdpExportLog": {
+      "title": "DpdpExportLog",
+      "description": "DPDP Act 2023 user data export audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["QUEUED", "GENERATED", "DELIVERED"] },
+        "requestedAt": { "type": "integer" }
+      },
+      "required": ["id", "uid", "status", "requestedAt"]
+    }
+  },
+  "firestore": {
+    "/global_app_state/{docId}": {
+      "schema": { "$ref": "#/entities/GlobalAppState" },
+      "description": "SSOT state ping updated on admin writes."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Platform config, maintenance switch, UPI details, OTA versions."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Admin RBAC roster."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/AnnouncementBanner" },
+      "description": "Board UI announcement banners."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/BroadcastNotification" },
+      "description": "Broadcast notifications."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Free Fire tournaments."
+    },
+    "/admin_match_rosters/{tournamentId}/players/{uid}": {
+      "schema": { "$ref": "#/entities/RosterPlayer" },
+      "description": "Registered match roster players."
+    },
+    "/tournament_history/{tournamentId}": {
+      "schema": { "$ref": "#/entities/TournamentHistory" },
+      "description": "Settled tournament results and split-pool payouts."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Player accounts and match stats."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Wallet escrow ledger and UPI UTR records."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support tickets (VRX-XXXXXX)."
+    },
+    "/support_tickets/{ticketId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Live support and match chat thread messages."
+    },
+    "/account_deletion_requests/{uid}": {
+      "schema": { "$ref": "#/entities/DpdpDeletionRequest" },
+      "description": "DPDP Act 2023 deletion requests."
+    },
+    "/data_export_logs/{exportId}": {
+      "schema": { "$ref": "#/entities/DpdpExportLog" },
+      "description": "DPDP Act 2023 data export logs."
+    }
+  }
+}

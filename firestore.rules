@@ -1,0 +1,336 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email in ['anantisback47@gmail.com', 'service.veloxyra@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidGlobalAppState(data) {
+      return data.keys().hasAll(['eventId', 'eventType', 'source', 'lastUpdatedAt', 'version']) &&
+             data.keys().hasOnly(['eventId', 'eventType', 'source', 'tournamentId', 'affectedUserId', 'lastUpdatedAt', 'version']) &&
+             isValidId(data.eventId) &&
+             data.eventType is string && data.eventType.size() <= 64 &&
+             data.source in ['ADMIN_PANEL', 'SYSTEM'] &&
+             (!('tournamentId' in data) || (data.tournamentId is string && data.tournamentId.size() <= 128)) &&
+             (!('affectedUserId' in data) || (data.affectedUserId is string && data.affectedUserId.size() <= 128)) &&
+             data.lastUpdatedAt is int &&
+             data.version is int;
+    }
+
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll(['isMaintenance', 'upiId', 'upiMerchantName', 'latestVersion', 'updatedAt']) &&
+             data.keys().hasOnly(['isMaintenance', 'maintenanceMessage', 'maintenanceUntil', 'allowedAdminUids', 'upiId', 'upiMerchantName', 'forceUpdate', 'latestVersion', 'apkDownloadUrl', 'otaPatchVersion', 'otaPatchNotes', 'updatedAt']) &&
+             data.isMaintenance is bool &&
+             (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 500)) &&
+             (!('maintenanceUntil' in data) || (data.maintenanceUntil is string && data.maintenanceUntil.size() <= 64)) &&
+             (!('allowedAdminUids' in data) || (data.allowedAdminUids is list && data.allowedAdminUids.size() <= 50)) &&
+             data.upiId is string && data.upiId.size() <= 128 &&
+             data.upiMerchantName is string && data.upiMerchantName.size() <= 128 &&
+             (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+             data.latestVersion is string && data.latestVersion.size() <= 32 &&
+             (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 512)) &&
+             (!('otaPatchVersion' in data) || (data.otaPatchVersion is string && data.otaPatchVersion.size() <= 32)) &&
+             (!('otaPatchNotes' in data) || (data.otaPatchNotes is string && data.otaPatchNotes.size() <= 500)) &&
+             data.updatedAt is int;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'displayName', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'email', 'role', 'displayName', 'photoUrl', 'createdAt']) &&
+             isValidId(data.uid) &&
+             data.email is string && data.email.size() <= 256 &&
+             data.role in ['SUPER_ADMIN', 'TOURNAMENT_ADMIN', 'FINANCE_ADMIN', 'SUPPORT_MODERATOR'] &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+             data.createdAt is int;
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'badgeText', 'actionType', 'active', 'order', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'title', 'subtitle', 'description', 'ctaText', 'category', 'badgeText', 'actionType', 'targetId', 'active', 'order', 'updatedAt']) &&
+             isValidId(data.id) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 280)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+             (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 48)) &&
+             data.category in ['ANNOUNCEMENT', 'BROADCAST', 'ALERT', 'NOTICE'] &&
+             data.badgeText is string && data.badgeText.size() <= 32 &&
+             data.actionType in ['TOURNAMENT', 'WALLET', 'NOTIFICATIONS', 'URL'] &&
+             (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 512)) &&
+             data.active is bool &&
+             data.order is int &&
+             data.updatedAt is int;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'type', 'isRead', 'timestamp']) &&
+             data.keys().hasOnly(['id', 'title', 'message', 'type', 'tournamentId', 'isRead', 'timestamp']) &&
+             isValidId(data.id) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+             data.type in ['ANNOUNCEMENT', 'BROADCAST', 'SYSTEM', 'UPDATE'] &&
+             (!('tournamentId' in data) || (data.tournamentId is string && data.tournamentId.size() <= 128)) &&
+             data.isRead is bool &&
+             data.timestamp is int;
+    }
+
+    function isValidTournament(data) {
+      return data.keys().hasAll(['id', 'title', 'mode', 'map', 'entryFee', 'prizePool', 'maxSlots', 'filledSlots', 'status', 'scheduledAt', 'tieBreakMode', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'title', 'mode', 'map', 'entryFee', 'prizePool', 'maxSlots', 'filledSlots', 'status', 'scheduledAt', 'roomId', 'roomPass', 'tieBreakMode', 'updatedAt']) &&
+             isValidId(data.id) &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.mode in ['SOLO', 'DUO', 'SQUAD', 'CLASH_SQUAD'] &&
+             data.map in ['Bermuda', 'Purgatory', 'Kalahari', 'Alpine', 'NeXTerra'] &&
+             data.entryFee is number && data.entryFee >= 0 &&
+             data.prizePool is number && data.prizePool >= 0 &&
+             data.maxSlots is int && data.maxSlots > 0 && data.maxSlots <= 100 &&
+             data.filledSlots is int && data.filledSlots >= 0 && data.filledSlots <= data.maxSlots &&
+             data.status in ['DRAFT', 'UPCOMING', 'LOBBY_LOCKED', 'LIVE', 'VERIFICATION', 'COMPLETED', 'CANCELLED'] &&
+             data.scheduledAt is int &&
+             (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 64)) &&
+             (!('roomPass' in data) || (data.roomPass is string && data.roomPass.size() <= 64)) &&
+             data.tieBreakMode in ['SPLIT_TIED_POOL', 'KILL_TIEBREAKER'] &&
+             data.updatedAt is int;
+    }
+
+    function isValidRosterPlayer(data) {
+      return data.keys().hasAll(['uid', 'inGameName', 'freeFireId', 'slotNumber', 'joinedAt']) &&
+             data.keys().hasOnly(['uid', 'inGameName', 'freeFireId', 'slotNumber', 'kills', 'rank', 'prizeWon', 'joinedAt']) &&
+             isValidId(data.uid) &&
+             data.inGameName is string && data.inGameName.size() <= 64 &&
+             data.freeFireId is string && data.freeFireId.size() <= 32 &&
+             data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 100 &&
+             (!('kills' in data) || (data.kills is int && data.kills >= 0)) &&
+             (!('rank' in data) || (data.rank is int && data.rank >= 1)) &&
+             (!('prizeWon' in data) || (data.prizeWon is number && data.prizeWon >= 0)) &&
+             data.joinedAt is int;
+    }
+
+    function isValidTournamentHistory(data) {
+      return data.keys().hasAll(['tournamentId', 'title', 'tieBreakMode', 'standings', 'totalPayout', 'settledAt']) &&
+             data.keys().hasOnly(['tournamentId', 'title', 'tieBreakMode', 'standings', 'totalPayout', 'settledAt']) &&
+             isValidId(data.tournamentId) &&
+             data.title is string && data.title.size() <= 120 &&
+             data.tieBreakMode in ['SPLIT_TIED_POOL', 'KILL_TIEBREAKER'] &&
+             data.standings is list && data.standings.size() <= 100 &&
+             data.totalPayout is number && data.totalPayout >= 0 &&
+             data.settledAt is int;
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'inGameName', 'walletBalance', 'status', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'fullName', 'username', 'inGameName', 'freeFireId', 'walletBalance', 'tokens', 'matchesPlayed', 'wins', 'kills', 'status', 'vpnWarning', 'ageVerified', 'legalConsentAccepted', 'legalConsentTimestamp', 'themeMode', 'updatedAt']) &&
+             isValidId(data.uid) &&
+             (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 100)) &&
+             data.username is string && data.username.size() <= 64 &&
+             data.inGameName is string && data.inGameName.size() <= 64 &&
+             (!('freeFireId' in data) || (data.freeFireId is string && data.freeFireId.size() <= 32)) &&
+             data.walletBalance is number && data.walletBalance >= 0 &&
+             (!('tokens' in data) || (data.tokens is int && data.tokens >= 0)) &&
+             (!('matchesPlayed' in data) || (data.matchesPlayed is int && data.matchesPlayed >= 0)) &&
+             (!('wins' in data) || (data.wins is int && data.wins >= 0)) &&
+             (!('kills' in data) || (data.kills is int && data.kills >= 0)) &&
+             data.status in ['ACTIVE', 'SUSPENDED', 'BANNED'] &&
+             (!('vpnWarning' in data) || data.vpnWarning is bool) &&
+             (!('ageVerified' in data) || data.ageVerified is bool) &&
+             (!('legalConsentAccepted' in data) || data.legalConsentAccepted is bool) &&
+             (!('legalConsentTimestamp' in data) || data.legalConsentTimestamp is int) &&
+             (!('themeMode' in data) || data.themeMode in ['DARK', 'LIGHT', 'SYSTEM']) &&
+             data.updatedAt is int;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['id', 'userId', 'amount', 'type', 'status', 'detail', 'timestamp']) &&
+             data.keys().hasOnly(['id', 'userId', 'amount', 'type', 'status', 'detail', 'utrNumber', 'timestamp']) &&
+             isValidId(data.id) &&
+             isValidId(data.userId) &&
+             data.amount is number && data.amount >= 0 &&
+             data.type in ['DEPOSIT', 'WITHDRAWAL', 'ENTRY_FEE', 'PRIZE', 'REFUND', 'BONUS'] &&
+             data.status in ['COMPLETED', 'PENDING', 'FAILED', 'REJECTED'] &&
+             data.detail is string && data.detail.size() <= 280 &&
+             (!('utrNumber' in data) || (data.utrNumber is string && data.utrNumber.size() <= 64)) &&
+             data.timestamp is int;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['id', 'ticketCode', 'userId', 'userName', 'subject', 'category', 'status', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'ticketCode', 'userId', 'userName', 'subject', 'category', 'status', 'priority', 'updatedAt']) &&
+             isValidId(data.id) &&
+             data.ticketCode is string && data.ticketCode.size() <= 32 &&
+             isValidId(data.userId) &&
+             data.userName is string && data.userName.size() <= 80 &&
+             data.subject is string && data.subject.size() <= 160 &&
+             data.category in ['PAYMENT', 'MATCH_DISPUTE', 'CHEAT_REPORT', 'ACCOUNT', 'FEEDBACK'] &&
+             data.status in ['OPEN', 'IN REVIEW', 'RESOLVED'] &&
+             (!('priority' in data) || data.priority in ['HIGH', 'MEDIUM', 'LOW']) &&
+             data.updatedAt is int;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp']) &&
+             data.keys().hasOnly(['id', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp']) &&
+             isValidId(data.id) &&
+             isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() <= 80 &&
+             data.senderRole in ['ADMIN', 'PLAYER'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.timestamp is int;
+    }
+
+    function isValidDpdpDeletion(data) {
+      return data.keys().hasAll(['uid', 'username', 'status', 'requestedAt']) &&
+             data.keys().hasOnly(['uid', 'username', 'reason', 'status', 'requestedAt']) &&
+             isValidId(data.uid) &&
+             data.username is string && data.username.size() <= 80 &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 280)) &&
+             data.status in ['PENDING', 'APPROVED', 'COMPLETED', 'REJECTED'] &&
+             data.requestedAt is int;
+    }
+
+    function isValidDpdpExport(data) {
+      return data.keys().hasAll(['id', 'uid', 'status', 'requestedAt']) &&
+             data.keys().hasOnly(['id', 'uid', 'status', 'requestedAt']) &&
+             isValidId(data.id) &&
+             isValidId(data.uid) &&
+             data.status in ['QUEUED', 'GENERATED', 'DELIVERED'] &&
+             data.requestedAt is int;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+    }
+
+    match /global_app_state/{docId} {
+      allow get: if isValidId(docId) && isVerifiedUser();
+      allow create, update: if isValidId(docId) && isAdmin() && isValidGlobalAppState(incoming());
+    }
+
+    match /system_config/{configId} {
+      allow get: if isValidId(configId) && isVerifiedUser();
+      allow create, update: if isValidId(configId) && isAdmin() && isValidSystemConfig(incoming());
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminMember(incoming()) && incoming().uid == uid;
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.active == true || isAdmin());
+      allow create, update: if isValidId(bannerId) && isAdmin() && isValidBanner(incoming()) && incoming().id == bannerId;
+      allow delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.type in ['ANNOUNCEMENT', 'BROADCAST', 'SYSTEM', 'UPDATE'] || isAdmin());
+      allow create, update: if isValidId(notifId) && isAdmin() && isValidNotification(incoming()) && incoming().id == notifId;
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    match /tournaments/{tournamentId} {
+      allow get: if isValidId(tournamentId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.status != 'DRAFT' || isAdmin());
+      allow create, update: if isValidId(tournamentId) && isAdmin() && isValidTournament(incoming()) && incoming().id == tournamentId;
+      allow delete: if isValidId(tournamentId) && isAdmin();
+    }
+
+    match /admin_match_rosters/{tournamentId}/players/{uid} {
+      allow get: if isValidId(tournamentId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(tournamentId) && isValidId(uid) && isAdmin() && exists(/databases/$(database)/documents/tournaments/$(tournamentId)) && isValidRosterPlayer(incoming()) && incoming().uid == uid;
+      allow delete: if isValidId(tournamentId) && isValidId(uid) && isAdmin();
+    }
+
+    match /tournament_history/{tournamentId} {
+      allow get: if isValidId(tournamentId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.settledAt > 0;
+      allow create, update: if isValidId(tournamentId) && isAdmin() && exists(/databases/$(database)/documents/tournaments/$(tournamentId)) && isValidTournamentHistory(incoming()) && incoming().tournamentId == tournamentId;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && (isOwner(uid) || isAdmin()) && isValidPlayerProfile(incoming()) && incoming().uid == uid && (isAdmin() || (incoming().walletBalance == 0 && incoming().status == 'ACTIVE'));
+      allow update: if isValidId(uid) && isValidPlayerProfile(incoming()) && incoming().uid == existing().uid && (
+        isAdmin() ||
+        (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'inGameName', 'freeFireId', 'themeMode', 'updatedAt']))
+      );
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(txId) && isAdmin() && isValidTransaction(incoming()) && incoming().id == txId;
+      allow update: if isValidId(txId) && isAdmin() && isValidTransaction(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId;
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(ticketId) && isVerifiedUser() && isValidSupportTicket(incoming()) && incoming().id == ticketId && (isAdmin() || (incoming().userId == request.auth.uid && incoming().status == 'OPEN'));
+      allow update: if isValidId(ticketId) && isAdmin() && isValidSupportTicket(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId;
+
+      match /messages/{msgId} {
+        allow get: if isValidId(ticketId) && isValidId(msgId) && (isAdmin() || (isVerifiedUser() && get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid));
+        allow list: if isAdmin() || (isVerifiedUser() && get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid);
+        allow create: if isValidId(ticketId) && isValidId(msgId) && exists(/databases/$(database)/documents/support_tickets/$(ticketId)) && isValidChatMessage(incoming()) && incoming().id == msgId && (
+          (isAdmin() && incoming().senderRole == 'ADMIN') ||
+          (isVerifiedUser() && get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid && incoming().senderId == request.auth.uid && incoming().senderRole == 'PLAYER')
+        );
+      }
+    }
+
+    match /account_deletion_requests/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && (isOwner(uid) || isAdmin()) && isValidDpdpDeletion(incoming()) && incoming().uid == uid;
+      allow update: if isValidId(uid) && isAdmin() && isValidDpdpDeletion(incoming()) && incoming().uid == existing().uid;
+    }
+
+    match /data_export_logs/{exportId} {
+      allow get: if isValidId(exportId) && (isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create, update: if isValidId(exportId) && isAdmin() && isValidDpdpExport(incoming()) && incoming().id == exportId;
+    }
+  }
+}
