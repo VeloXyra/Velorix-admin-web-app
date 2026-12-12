@@ -1,0 +1,96 @@
+Build the **VeloRix Esports — Web Admin Command Center** (React + TypeScript + Vite + Tailwind CSS + Recharts + Lucide Icons) designed to run in real-time two-way sync with the **VeloRix Android App (`com.tournaments.velorix`)**.
+
+---
+
+### 1. DESIGN SYSTEM & UX (PURE AMOLED ESPORTS COMMAND CENTER)
+- **Palette**: Pure AMOLED Black canvas (`#000000`), deep obsidian cards (`#0D0D0D`), elevated modals/inputs (`#141414`), crisp `1px` borders (`#262626` / `#404040`), never muddy gray drop-shadows.
+- **Accents**: Cyber Emerald (`#10B981`) for active/credit/approved, Sapphire (`#0284C7`) & Electric Cyan (`#38BDF8`) for CTAs/telemetry, Amethyst (`#A855F7`) for AI/VIP, Crimson (`#EF4444`) for live/bans/danger, Amber (`#F59E0B`) for warnings/pending/maintenance.
+- **Typography**: `Orbitron` for headers, KPIs, and timers; `Plus Jakarta Sans` for UI copy; `Inter` with `tabular-nums` for INR/VT currency, 12-digit UTRs, slots, and ranks.
+- **Layout**:
+  - Collapsible left sidebar with live badge counts (Pending Deposits, Pending Withdrawals, Open Tickets, Deletion Requests).
+  - Sticky top command bar with: Global `Cmd+K` instant search (find Player IGN/UID/Email, Tournament ID, 12-digit UTR, or `VRX-XXXXXX` Ticket ID), live **Firestore + RTDB Sync Pulse indicator**, quick **Maintenance Mode Killswitch** status pill, and Admin Profile menu.
+  - Toast notifications, optimistic states with rollback on error, and double-confirmation safety modals for destructive actions (Cancel & Refund All, Permanent Ban, Account Deletion, Maintenance Killswitch).
+
+---
+
+### 2. AUTHENTICATION, RBAC & AUDIT LOGGING
+- Gate the entire app behind **Firebase Auth (Google Sign-In / Email-Password)** verifying the logged-in user against `system_config.allowedAdminUids` and an allowed admin email list (defaulting to `anantisback47@gmail.com`).
+- Provide a clean **Firebase Connection & Config Manager** (reading Vite env vars first, with an in-app Settings modal to test Firestore/RTDB connection latency and inspect the live `global_app_state/latest` version).
+- Write an immutable **`admin_audit_logs`** record for every sensitive admin action (admin email, timestamp, action type, target ID, before/after snapshot, mandatory reason).
+
+---
+
+### 3. DUAL-DATABASE REAL-TIME SYNC CONTRACT (CRITICAL)
+Maintain 100% schema parity with the VeloRix Android client:
+- **Cloud Firestore is the Primary Single Source of Truth (SSOT)**, with **Firebase Realtime Database (RTDB) dual-write mirroring** for sub-15ms client/widget nodes.
+- **Sync Pulse (`global_app_state/latest`)**: On EVERY admin mutation (tournament edit, room credentials push, settlement, refund, deposit/withdrawal action, ban, banner publish, maintenance toggle), update Firestore `global_app_state/latest` (and mirror to RTDB `/global_app_state`) with:
+  `{ eventId, eventType, source: "ADMIN_PANEL", tournamentId?, affectedUserId?, lastUpdatedAt: Date.now(), version: increment(1), payload }`
+  so connected Android clients immediately sync via `SyncManager`.
+- **Single-Dispatch Notification Keys**: Always generate deterministic deduplicated IDs:
+  - Room release: `notif_room_{tournamentId}_{roomId}`
+  - Match results: `notif_result_{tournamentId}`
+  - Join confirmation: `notif_join_{tournamentId}`
+
+---
+
+### 4. CORE MODULES TO BUILD
+
+#### A. Executive Telemetry Dashboard
+- Live KPI cards: Total Escrow Locked (₹/VT), 24h Deposits vs Payouts, Active/Live Tournaments, Registered Players Today, Pending Manual Reviews (Deposits + Withdrawals + Tickets).
+- Interactive Recharts visualizations: 14-day Deposits vs Withdrawals & Net Cashflow chart, Tournament Fill-Rate bar chart, and Game Mode breakdown (`Free Fire Max`, `BGMI`, `Clash Squad 4v4`, `Lone Wolf 1v1/2v2`).
+- Live real-time feed of incoming joins, UTR submissions, tickets, and anti-cheat alerts.
+
+#### B. Tournament Command & 6-State FSM Manager
+- **Create / Edit / Clone Tournament** with presets (`Solo 48`, `Duo 24`, `Squad 12`, `Clash Squad 4v4`, `Lone Wolf 1v1/2v2`), Division (`MOBILE_ONLY` vs `OPEN_HARDWARE`), Map (`Bermuda`, `Purgatory`, `Erangel`, etc.), Entry Fee, Prize Pool, `perKill` bounty, configurable **Multi-Rank Prize Slabs** (1st, 2nd, 3rd, Top 5, Top 10), `tieBreakMode` (`SPLIT_TIED_POOL` / `EQUAL_FULL_RANK_PRIZE`), Minimum Quorum threshold (50% Solo/Duo, 66% Squad), and scheduled start time.
+- **6-State FSM Stepper & Guards**: `DRAFT` → `UPCOMING` → `LOBBY_LOCKED` → `LIVE_SCRIM` → `VERIFICATION` → `COMPLETED` | `CANCELLED`. Flag quorum warnings automatically at T-10m.
+- **Live Slot Matrix Inspector (`#1..#48`)**: Subscribes via Firestore `onSnapshot` to `admin_match_rosters/{id}` + `admin_match_rosters/{id}/players/{uid}` + `tournaments/{id}/participants/{uid}`. Displays IGN, Character UID (`gameId`), Slot #, Team Name, Ticket Code. Admins can kick/disqualify a slot (with optional instant escrow refund).
+- **T-15m Room Credential Vault**: Update `roomId` and `roomPass` on `tournaments/{id}` (Firestore + RTDB) with a 1-click **"Publish Room Credentials & Notify Roster"** button using deduplicated ID `notif_room_{id}_{roomId}`.
+- **Emergency Cancel & 100% Atomic Escrow Refund**: One-click batch operation requiring a mandatory reason (e.g. `FAILED_QUORUM_UNDER_50_PERCENT`) that sets status `CANCELLED`, refunds 100% of entry fees to every joined player's `playableBalance`, writes `REFUND` ledger rows, and pushes a cancellation alert.
+
+#### C. Multi-Position Settlement Engine + Gemini Multimodal Scoreboard OCR
+- **AI Scoreboard Scanner (Gemini Flash)**: Upload post-match victory scoreboard screenshot(s). Use Gemini multimodal structured output to extract IGNs, Character UIDs, Placements (`#1..#N`), Kills, and Damage—then auto-match against the live Firestore roster (`admin_match_rosters/{id}/players`), flagging mismatches, kill totals exceeding lobby cap, or suspicious edits.
+- **Full Participant Standings Table (`#1..#N`)**: Pre-loads **every registered participant** automatically from Firestore (admins never manually type player names/UIDs).
+  - Assign exact `rank` (`1..N`), supporting **shared/tied positions** (`isTiedPosition: true`, `tiedCount`, auto-splitting combined rank slabs when `tieBreakMode === "SPLIT_TIED_POOL"`).
+  - Enter `kills`; live-preview `rankPrize`, `killPrize` (`kills * perKill`), `prizeWon`, `wonAnything`, and total payout reconciliation against prize pool.
+- **One-Click Atomic Settle & Pay**:
+  - Dual-writes full `standings` / `finalLeaderboard` to `tournaments/{id}`, `completed_tournaments/{id}`, and `tournament_history/{id}` (Firestore + RTDB) with `status: "COMPLETED"`.
+  - Credits `winningBalance` (`walletBalance`) and creates `APPROVED` `WINNINGS` double-entry transactions for **all winners** (`prizeWon > 0`, both placement and kill-bounty winners).
+  - Records permanent `MatchStat` (`WON` if `wonAnything`, else `PARTICIPATED`) for **every joined player**.
+  - Dispatches 1 deduplicated notification (`notif_result_{tournamentId}`) per participant and updates `global_app_state/latest`.
+
+#### D. Wallet Escrow, UPI UTR Deposits & Payout Desk
+- **UPI Deposit Verification Queue** (`/deposits`): Displays 12-digit UTR (`^[0-9]{12}$`), amount, player IGN/UID, and timestamp.
+  - **Automatic Anti-Replay Guard**: Cross-checks every UTR across all historical deposits and highlights duplicates in crimson (`DUPLICATE_UTR_REPLAY_ATTEMPT`).
+  - **Approve** atomically increments `playableBalance`, writes a double-entry `DEPOSIT` ledger row (`balanceBefore`, `balanceAfter`), and automatically calculates + credits the referrer's lifetime deposit commission (`5%` for 1–4 active downlines, `8%` for 5–14, `12%` for 15–49, `15%` for 50+).
+  - **Reject** requires a reason and updates status to `REJECTED`.
+- **Withdrawals & Voucher Payout Desk** (`/withdrawals`): Filter by `UPI`, `BANK_IMPS_NEFT`, or `VOUCHER` (`Google Play`, `Free Fire Diamonds`, `BGMI UC`). Display KYC status, 24h cap (₹2,000 unverified / ₹10,000 KYC verified), and anti-cheat risk badge. Approve with payout reference/voucher code, or Reject with automatic balance reversal.
+- **Double-Entry Ledger Explorer** (`/transactions`): Searchable, filterable by type (`DEPOSIT`, `ENTRY_FEE`, `WINNINGS`, `REFUND`, `WITHDRAWAL`, `REFERRAL_COMMISSION`, `REDEEM_CODE`, `ADMIN_ADJUSTMENT`), CSV/JSON export, plus a guarded Manual Wallet Credit/Debit modal.
+
+#### E. Redeem Code Vault & Referral Monitor
+- Create/edit/disable promo & event redeem codes (`+VT` & `+Combat Tokens`), max uses, per-user cap, expiry date, and live redemption history.
+- View referral leaderboards, tier breakdowns (5%/8%/12%/15%), and anti-farming warnings (shared device hash / self-referral flags).
+
+#### F. Unified Request Hub, Tickets & Ban Appeals (`VRX-XXXXXX`)
+- Real-time unified inbox aggregating Firestore `admin_requests`, `support_tickets`, and `reports` (mirrored with RTDB `admin_requests/all`, `support_tickets`, `reports`).
+- Filter tabs: All, Support Tickets, Ban/Suspension Appeals, Deposit Disputes, Withdrawal/Voucher Issues, Match Disputes, Banner Feedback.
+- Copyable `VRX-XXXXXX` ID, status pipeline (`OPEN` → `IN REVIEW` → `RESOLVED`), threaded **Admin Reply Composer** (syncing live to Android **Profile → My Tickets** and inline Ban/Suspension screens), plus quick inline actions (Unban, Refund, Close).
+
+#### G. Player Directory, Anti-Cheat Integrity & Sanctions
+- Search players by IGN, Character UID, Email, Phone, Referral Code, or HWID.
+- Full Player Dossier drawer: balances (`playableBalance`, `winningBalance`, `combatTokens`), match history, tickets, referral tree, and integrity telemetry (VPN/Proxy detections, Emulator in `MOBILE_ONLY` flags, Root/Frida/Magisk flags).
+- Sanctions modal matching VeloRix policy: Match DQ, 3-Day / 7-Day / 30-Day Suspension, Permanent Account + HWID Ban (with optional balance forfeiture), and Unban — syncing ban status & reason immediately to Android `BannedScreen`.
+
+#### H. Live Home Announcement Banner & Broadcast Studio
+- Interactive **Mobile Light & Dark Preview** of the Android Home screen **Board UI Announcement Card**.
+- Create/edit/reorder `/banners/{bannerId}` with fields: `id` (auto-generate unique ID like `ann_YYYYMMDD_01` on new announcements so previously dismissed devices display the new one), `title`, `subtitle`, `ctaText`, `category` & `badgeText` (`ANNOUNCEMENT`, `BROADCAST`, `ALERT`, `NOTICE`), `actionType` (`TOURNAMENT`, `WALLET`, `URL`, `SUPPORT`), `targetId`, `active`, `order`.
+- Also dispatch `/notifications/{notifId}` global broadcasts (`ANNOUNCEMENT`, `BROADCAST`, `SYSTEM`, `UPDATE`).
+
+#### I. System Config, Killswitch & DPDP Act 2023 Compliance
+- Live `/system_config` controls: **Emergency Maintenance Mode Killswitch** (`isMaintenance`, `maintenanceMessage`, `maintenanceUntil`), active `upiId` (e.g. `veloxyra.anant@fam`), `upiMerchantName`, `allowedAdminUids`, and a **"Force Global Sync Pulse"** button.
+- **DPDP Compliance Center**: Review & process `/account_deletion_requests/{uid}` (flag pending escrow/payouts, execute anonymization/deletion, mark `COMPLETED`) and inspect `/data_export_logs`.
+
+---
+
+### 5. ENGINEERING QUALITY REQUIREMENTS
+- Clean modular folder structure (`src/services/firebase.ts`, `src/services/syncEngine.ts`, `src/services/geminiOcr.ts`, `src/types/velorix.ts`, `src/pages/*`, `src/components/*`).
+- Graceful empty states, skeleton loaders, keyboard shortcuts, and **zero hardcoded fake data mixed into live Firestore views** (if Firebase env vars aren't configured yet, show a clean guided "Connect Firebase Project" setup screen with a clearly labeled optional "Preview Sandbox Mode" toggle so the UI can still be tested before connecting live keys).
