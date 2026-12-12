@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import {wgslVitePlugin} from '@vgpu/wgsl/loader-vite';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
@@ -21,7 +20,6 @@ export default defineConfig(({mode}) => {
     plugins: [
       react(),
       tailwindcss(),
-      wgslVitePlugin(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

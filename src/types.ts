@@ -208,8 +208,31 @@ export interface DpdpExportLog {
 
 export interface AnalyticsPoint {
   label: string;
-  revenueInr: number;
-  activePlayers: number;
-  retentionPct: number;
-  viewerPeak: number;
+  dateKey: string;
+  volumeInr: number;
+  participantsCount: number;
+  fillRatePct: number;
 }
+
+export type AdminDeviceStatus = 'TRUSTED' | 'PENDING' | 'REVOKED';
+
+export type AdminDeviceVerificationState =
+  | 'LOADING'
+  | 'UNAVAILABLE'
+  | 'TRUSTED'
+  | 'ENROLL_REQUIRED'
+  | 'PENDING_APPROVAL'
+  | 'REVOKED';
+
+export interface AdminDevice {
+  id: string;
+  uid: string;
+  email: string;
+  visitorId: string;
+  confidenceScore: number;
+  deviceLabel: string;
+  status: AdminDeviceStatus;
+  createdAt: number;
+  lastSeenAt: number;
+}
+

@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAdminDeviceId,
   buildAnnouncementBannerPayload,
   buildGlobalAppStatePayload,
   calculateTiedRankPayouts,
   canPerformAdminAction,
   checkUtrReplay,
+  computeSevenDayAnalytics,
+  evaluateAdminDeviceVerification,
   evaluateEscrowDecision,
+  formatVisitorIdPreview,
   getAvatarInitials,
   getRoomCredentialGateStatus,
+  summarizeDeviceLabel,
   validateUtrFormat,
 } from './velorixLogic';
-import type { PlayerProfile, WalletTransaction } from '../types';
+import type { AdminDevice, PlayerProfile, Tournament, WalletTransaction } from '../types';
 
 test('calculateTiedRankPayouts splits tied 1st place pool equally in SPLIT_TIED_POOL mode', () => {
   const result = calculateTiedRankPayouts(
@@ -168,4 +173,117 @@ test('getAvatarInitials derives 2-letter uppercase initials cleanly', () => {
   assert.equal(getAvatarInitials('VortexFF'), 'VO');
   assert.equal(getAvatarInitials('  '), 'VX');
 });
+
+test('computeSevenDayAnalytics returns 7 zeroed days when empty and aggregates live data', () => {
+  const now = new Date('2026-12-11T12:00:00Z').getTime();
+  const empty = computeSevenDayAnalytics([], [], now);
+  assert.equal(empty.length, 7);
+  assert.equal(empty.every((d) => d.volumeInr === 0 && d.participantsCount === 0), true);
+
+  const txList: WalletTransaction[] = [
+    {
+      id: 'tx_live_1',
+      userId: 'u1',
+      amount: 1500,
+      type: 'DEPOSIT',
+      status: 'COMPLETED',
+      detail: 'Live deposit',
+      timestamp: now,
+    },
+    {
+      id: 'tx_pending_ignore',
+      userId: 'u1',
+      amount: 9999,
+      type: 'DEPOSIT',
+      status: 'PENDING',
+      detail: 'Pending deposit',
+      timestamp: now,
+    },
+  ];
+  const trnList: Tournament[] = [
+    {
+      id: 'trn_live_1',
+      title: 'Live Cup',
+      mode: 'SQUAD',
+      map: 'Bermuda',
+      entryFee: 50,
+      prizePool: 5000,
+      maxSlots: 48,
+      filledSlots: 24,
+      status: 'LIVE',
+      scheduledAt: now,
+      roomId: '',
+      roomPass: '',
+      tieBreakMode: 'SPLIT_TIED_POOL',
+      updatedAt: now,
+    },
+  ];
+
+  const populated = computeSevenDayAnalytics(txList, trnList, now);
+  const todayBucket = populated[populated.length - 1];
+  assert.equal(todayBucket.volumeInr, 1500);
+  assert.equal(todayBucket.participantsCount, 24);
+  assert.equal(todayBucket.fillRatePct, 50);
+});
+
+test('evaluateAdminDeviceVerification enforces enrollment, pending approval, trusted, and revoked states', () => {
+  const uid = 'admin_uid_1';
+  const fpA = 'fp1234567890abcdef1234567890abcd';
+  const fpB = 'fp999999999999999999999999999999';
+
+  assert.equal(buildAdminDeviceId(uid, fpA), `${uid}_${fpA}`);
+  assert.equal(formatVisitorIdPreview(fpA), 'fp1234…90abcd');
+  assert.equal(
+    summarizeDeviceLabel('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'),
+    'Chrome · Linux'
+  );
+
+  // Loading while fingerprint or devices snapshot not ready
+  assert.equal(evaluateAdminDeviceVerification('', uid, [], true).state, 'LOADING');
+  assert.equal(evaluateAdminDeviceVerification(fpA, uid, [], false).state, 'LOADING');
+  assert.equal(
+    evaluateAdminDeviceVerification('', uid, [], false, 'Blocked').state,
+    'UNAVAILABLE'
+  );
+
+  // First-time admin with zero trusted devices requires enrollment
+  assert.equal(evaluateAdminDeviceVerification(fpA, uid, [], true).state, 'ENROLL_REQUIRED');
+
+  const trustedA: AdminDevice = {
+    id: buildAdminDeviceId(uid, fpA),
+    uid,
+    email: 'anantisback47@gmail.com',
+    visitorId: fpA,
+    confidenceScore: 0.7,
+    deviceLabel: 'Chrome · Linux',
+    status: 'TRUSTED',
+    createdAt: 1000,
+    lastSeenAt: 1000,
+  };
+
+  // Trusted browser passes immediately
+  assert.equal(
+    evaluateAdminDeviceVerification(fpA, uid, [trustedA], true).state,
+    'TRUSTED'
+  );
+
+  // Second unrecognized browser requires approval when trusted browser already exists
+  assert.equal(
+    evaluateAdminDeviceVerification(fpB, uid, [trustedA], true).state,
+    'PENDING_APPROVAL'
+  );
+
+  // Revoked device is always blocked even when other trusted devices exist
+  const revokedB: AdminDevice = {
+    ...trustedA,
+    id: buildAdminDeviceId(uid, fpB),
+    visitorId: fpB,
+    status: 'REVOKED',
+  };
+  assert.equal(
+    evaluateAdminDeviceVerification(fpB, uid, [trustedA, revokedB], true).state,
+    'REVOKED'
+  );
+});
+
 

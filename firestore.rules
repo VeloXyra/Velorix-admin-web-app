@@ -232,6 +232,20 @@ service cloud.firestore {
              data.requestedAt is int;
     }
 
+    function isValidAdminDevice(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'visitorId', 'confidenceScore', 'deviceLabel', 'status', 'createdAt', 'lastSeenAt']) &&
+             data.keys().hasOnly(['id', 'uid', 'email', 'visitorId', 'confidenceScore', 'deviceLabel', 'status', 'createdAt', 'lastSeenAt']) &&
+             isValidId(data.id) &&
+             isValidId(data.uid) &&
+             data.email is string && data.email.size() <= 256 &&
+             isValidId(data.visitorId) && data.visitorId.size() >= 8 &&
+             data.confidenceScore is number && data.confidenceScore >= 0 && data.confidenceScore <= 1 &&
+             data.deviceLabel is string && data.deviceLabel.size() <= 128 &&
+             data.status in ['TRUSTED', 'PENDING', 'REVOKED'] &&
+             data.createdAt is int &&
+             data.lastSeenAt is int;
+    }
+
     match /test/{docId} {
       allow get: if isValidId(docId) && isSignedIn();
     }
@@ -251,6 +265,24 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create, update: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminMember(incoming()) && incoming().uid == uid;
       allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    match /admin_devices/{deviceId} {
+      allow get: if isValidId(deviceId) && (isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(deviceId) && isAdmin() && isValidAdminDevice(incoming()) && incoming().id == deviceId && incoming().uid == request.auth.uid && (
+        isBootstrappedAdmin() || incoming().status == 'PENDING'
+      );
+      allow update: if isValidId(deviceId) && isAdmin() && isValidAdminDevice(incoming()) &&
+                    incoming().id == existing().id &&
+                    incoming().uid == existing().uid &&
+                    incoming().visitorId == existing().visitorId &&
+                    incoming().createdAt == existing().createdAt && (
+        isBootstrappedAdmin() ||
+        (incoming().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'confidenceScore', 'deviceLabel'])) ||
+        (incoming().uid == request.auth.uid && incoming().status == 'REVOKED' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastSeenAt']))
+      );
+      allow delete: if isValidId(deviceId) && isBootstrappedAdmin();
     }
 
     match /banners/{bannerId} {

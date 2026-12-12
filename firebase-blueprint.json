@@ -232,6 +232,23 @@
         "requestedAt": { "type": "integer" }
       },
       "required": ["id", "uid", "status", "requestedAt"]
+    },
+    "AdminDevice": {
+      "title": "AdminDevice",
+      "description": "FingerprintJS verified browser device record bound to an authorized admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 256 },
+        "visitorId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "confidenceScore": { "type": "number" },
+        "deviceLabel": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["TRUSTED", "PENDING", "REVOKED"] },
+        "createdAt": { "type": "integer" },
+        "lastSeenAt": { "type": "integer" }
+      },
+      "required": ["id", "uid", "email", "visitorId", "confidenceScore", "deviceLabel", "status", "createdAt", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -246,6 +263,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Admin RBAC roster."
+    },
+    "/admin_devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/AdminDevice" },
+      "description": "FingerprintJS trusted/pending/revoked admin browser devices."
     },
     "/banners/{bannerId}": {
       "schema": { "$ref": "#/entities/AnnouncementBanner" },

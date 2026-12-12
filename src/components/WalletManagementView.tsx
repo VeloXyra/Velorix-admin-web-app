@@ -61,12 +61,14 @@ export const WalletManagementView: React.FC = () => {
     });
   }, [transactions, filter, search, playerById]);
 
-  const pendingDeposits = transactions
-    .filter((tx) => tx.status === 'PENDING' && tx.type === 'DEPOSIT')
-    .reduce((acc, tx) => acc + tx.amount, 0);
-  const pendingWithdrawals = transactions
-    .filter((tx) => tx.status === 'PENDING' && tx.type === 'WITHDRAWAL')
-    .reduce((acc, tx) => acc + tx.amount, 0);
+  const pendingDepositItems = transactions.filter(
+    (tx) => tx.status === 'PENDING' && tx.type === 'DEPOSIT'
+  );
+  const pendingWithdrawalItems = transactions.filter(
+    (tx) => tx.status === 'PENDING' && tx.type === 'WITHDRAWAL'
+  );
+  const pendingDeposits = pendingDepositItems.reduce((acc, tx) => acc + tx.amount, 0);
+  const pendingWithdrawals = pendingWithdrawalItems.reduce((acc, tx) => acc + tx.amount, 0);
   const totalEscrowBalances = players.reduce((acc, p) => acc + p.walletBalance, 0);
 
   const handleCopyText = (key: string, value: string) => {
@@ -89,7 +91,7 @@ export const WalletManagementView: React.FC = () => {
             {formatInr(totalEscrowBalances)}
           </div>
           <div className="mt-1 text-xs text-[#666666] dark:text-[#A1A1A1]">
-            Across {players.length} verified player wallets
+            {players.length} player accounts
           </div>
         </div>
 
@@ -101,7 +103,7 @@ export const WalletManagementView: React.FC = () => {
             {formatInr(pendingDeposits)}
           </div>
           <div className="mt-1 text-xs text-[#666666] dark:text-[#A1A1A1]">
-            UTR anti-replay validation active
+            {pendingDepositItems.length} deposit requests
           </div>
         </div>
 
@@ -113,7 +115,7 @@ export const WalletManagementView: React.FC = () => {
             {formatInr(pendingWithdrawals)}
           </div>
           <div className="mt-1 text-xs text-[#666666] dark:text-[#A1A1A1]">
-            Atomic balance check enforced
+            {pendingWithdrawalItems.length} withdrawal requests
           </div>
         </div>
       </section>
@@ -312,10 +314,10 @@ export const WalletManagementView: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-dashed border-[#C9C9C9] dark:border-[#2E2E2E]">
               <div>
                 <h3 id="receipt-dialog-title" className="text-sm font-bold text-[#171717] dark:text-[#EDEDED]">
-                  VELORIX TACTILE RECEIPT
+                  TRANSACTION RECEIPT
                 </h3>
                 <p className="text-[11px] font-mono text-[#666666] dark:text-[#A1A1A1]">
-                  Android Client Parity Payload
+                  {receiptTx.id}
                 </p>
               </div>
               <button

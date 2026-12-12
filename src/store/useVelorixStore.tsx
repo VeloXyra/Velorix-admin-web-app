@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -14,6 +14,8 @@ import {
   onSnapshot,
   orderBy,
   query,
+  setDoc,
+  where,
   writeBatch,
   type Firestore,
   type WriteBatch,
@@ -21,31 +23,15 @@ import {
 import {
   auth,
   db,
-  handleFirestoreError,
   isFirebaseConfigured,
   OperationType,
   rtdb,
   testConnection,
 } from '../firebase';
-import {
-  INITIAL_ADMINS,
-  INITIAL_BANNERS,
-  INITIAL_CHAT_MESSAGES,
-  INITIAL_DELETION_REQUESTS,
-  INITIAL_EXPORT_LOGS,
-  INITIAL_GLOBAL_STATE,
-  INITIAL_HISTORY,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PLAYERS,
-  INITIAL_ROSTERS,
-  INITIAL_SYSTEM_CONFIG,
-  INITIAL_TICKETS,
-  INITIAL_TOURNAMENTS,
-  INITIAL_TRANSACTIONS,
-} from '../data/seedData';
 import type {
+  AdminDevice,
+  AdminDeviceVerificationState,
   AdminMember,
-  AdminRole,
   AnnouncementBanner,
   BroadcastNotification,
   ChatMessage,
@@ -64,10 +50,16 @@ import type {
   WalletTransaction,
 } from '../types';
 import {
+  collectDeviceFingerprint,
+  type DeviceFingerprintSnapshot,
+} from '../utils/deviceFingerprint';
+import {
+  buildAdminDeviceId,
   buildAnnouncementBannerPayload,
   buildGlobalAppStatePayload,
   calculateTiedRankPayouts,
   canPerformAdminAction,
+  evaluateAdminDeviceVerification,
   evaluateEscrowDecision,
   generateUniqueId,
 } from '../utils/velorixLogic';
@@ -77,15 +69,50 @@ interface ActionFeedback {
   text: string;
 }
 
+const EMPTY_GLOBAL_STATE: GlobalAppState = {
+  eventId: '',
+  eventType: '',
+  source: 'ADMIN_PANEL',
+  lastUpdatedAt: 0,
+  version: 0,
+};
+
+const EMPTY_SYSTEM_CONFIG: SystemConfig = {
+  isMaintenance: false,
+  maintenanceMessage: '',
+  maintenanceUntil: '',
+  allowedAdminUids: [],
+  upiId: '',
+  upiMerchantName: '',
+  forceUpdate: false,
+  latestVersion: '',
+  apkDownloadUrl: '',
+  otaPatchVersion: '',
+  otaPatchNotes: '',
+  updatedAt: 0,
+};
+
+const BOOTSTRAP_ADMIN_EMAILS = ['anantisback47@gmail.com', 'service.veloxyra@gmail.com'];
+
 interface VelorixContextValue {
   authReady: boolean;
   firebaseUser: User | null;
-  mode: 'GATE' | 'SANDBOX' | 'LIVE_FIREBASE';
+  mode: 'GATE' | 'LIVE_FIREBASE';
   isAuthorizedAdmin: boolean;
   currentAdmin: AdminMember;
-  setActiveAdminRole: (role: AdminRole) => void;
+  deviceFingerprint: DeviceFingerprintSnapshot;
+  deviceVerification: {
+    state: AdminDeviceVerificationState;
+    matchedDevice: AdminDevice | null;
+    trustedCountForAdmin: number;
+  };
+  adminDevices: AdminDevice[];
+  refreshFingerprint: () => Promise<void>;
+  enrollCurrentDevice: () => Promise<void>;
+  requestDeviceApproval: () => Promise<void>;
+  approveAdminDevice: (deviceId: string) => Promise<void>;
+  revokeAdminDevice: (deviceId: string) => Promise<void>;
   updateAdminPhotoUrl: (url: string) => void;
-  enterSandboxMode: () => void;
   signInWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   feedback: ActionFeedback | null;
@@ -105,6 +132,9 @@ interface VelorixContextValue {
   chatMessages: Record<string, ChatMessage[]>;
   deletionRequests: DpdpDeletionRequest[];
   exportLogs: DpdpExportLog[];
+
+  setActiveRosterTournamentId: (tournamentId: string) => void;
+  setActiveSupportTicketId: (ticketId: string) => void;
 
   publishBanner: (input: {
     title: string;
@@ -161,38 +191,60 @@ const VelorixContext = createContext<VelorixContextValue | null>(null);
 export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [mode, setMode] = useState<'GATE' | 'SANDBOX' | 'LIVE_FIREBASE'>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1') return 'SANDBOX';
-    }
-    return 'GATE';
-  });
+  const [mode, setMode] = useState<'GATE' | 'LIVE_FIREBASE'>('GATE');
 
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
-  const [globalState, setGlobalState] = useState<GlobalAppState>(INITIAL_GLOBAL_STATE);
-  const [systemConfig, setSystemConfig] = useState<SystemConfig>(INITIAL_SYSTEM_CONFIG);
-  const [admins, setAdmins] = useState<AdminMember[]>(INITIAL_ADMINS);
-  const [banners, setBanners] = useState<AnnouncementBanner[]>(INITIAL_BANNERS);
-  const [notifications, setNotifications] = useState<BroadcastNotification[]>(INITIAL_NOTIFICATIONS);
-  const [tournaments, setTournaments] = useState<Tournament[]>(INITIAL_TOURNAMENTS);
-  const [rosters, setRosters] = useState<Record<string, RosterPlayer[]>>(INITIAL_ROSTERS);
-  const [history, setHistory] = useState<TournamentHistory[]>(INITIAL_HISTORY);
-  const [players, setPlayers] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
-  const [transactions, setTransactions] = useState<WalletTransaction[]>(INITIAL_TRANSACTIONS);
-  const [tickets, setTickets] = useState<SupportTicket[]>(INITIAL_TICKETS);
-  const [chatMessages, setChatMessages] = useState<Record<string, ChatMessage[]>>(INITIAL_CHAT_MESSAGES);
-  const [deletionRequests, setDeletionRequests] = useState<DpdpDeletionRequest[]>(INITIAL_DELETION_REQUESTS);
-  const [exportLogs, setExportLogs] = useState<DpdpExportLog[]>(INITIAL_EXPORT_LOGS);
+  const [globalState, setGlobalState] = useState<GlobalAppState>(EMPTY_GLOBAL_STATE);
+  const [systemConfig, setSystemConfig] = useState<SystemConfig>(EMPTY_SYSTEM_CONFIG);
+  const [admins, setAdmins] = useState<AdminMember[]>([]);
+  const [banners, setBanners] = useState<AnnouncementBanner[]>([]);
+  const [notifications, setNotifications] = useState<BroadcastNotification[]>([]);
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
+  const [rosters, setRosters] = useState<Record<string, RosterPlayer[]>>({});
+  const [history, setHistory] = useState<TournamentHistory[]>([]);
+  const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [chatMessages, setChatMessages] = useState<Record<string, ChatMessage[]>>({});
+  const [deletionRequests, setDeletionRequests] = useState<DpdpDeletionRequest[]>([]);
+  const [exportLogs, setExportLogs] = useState<DpdpExportLog[]>([]);
 
-  const [sandboxRole, setSandboxRole] = useState<AdminRole>('SUPER_ADMIN');
+  const [activeRosterTournamentId, setActiveRosterTournamentId] = useState<string>('');
+  const [activeSupportTicketId, setActiveSupportTicketId] = useState<string>('');
   const [adminPhotoOverride, setAdminPhotoOverride] = useState<string>('');
+
+  const [deviceFingerprint, setDeviceFingerprint] = useState<DeviceFingerprintSnapshot>({
+    status: 'LOADING',
+    visitorId: '',
+    confidenceScore: 0,
+    version: '5.3.0',
+    deviceLabel: '',
+  });
+  const [ownAdminRecord, setOwnAdminRecord] = useState<AdminMember | null>(null);
+  const [ownDevices, setOwnDevices] = useState<AdminDevice[]>([]);
+  const [ownDevicesLoaded, setOwnDevicesLoaded] = useState(false);
+  const [allAdminDevices, setAllAdminDevices] = useState<AdminDevice[]>([]);
+  const lastSeenSyncedDeviceRef = useRef<string>('');
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
   }, []);
 
   const clearFeedback = useCallback(() => setFeedback(null), []);
+
+  const refreshFingerprint = useCallback(async () => {
+    setDeviceFingerprint((prev) => ({
+      ...prev,
+      status: 'LOADING',
+      error: undefined,
+    }));
+    const snap = await collectDeviceFingerprint();
+    setDeviceFingerprint(snap);
+  }, []);
+
+  useEffect(() => {
+    refreshFingerprint().catch(() => {});
+  }, [refreshFingerprint]);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -205,51 +257,152 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (user && user.emailVerified) {
         testConnection().catch(() => {});
         setMode('LIVE_FIREBASE');
+      } else {
+        setMode('GATE');
+        setOwnAdminRecord(null);
+        setOwnDevices([]);
+        setOwnDevicesLoaded(false);
+        setAllAdminDevices([]);
+        lastSeenSyncedDeviceRef.current = '';
       }
     });
     return unsub;
   }, []);
 
-  const BOOTSTRAP_ADMIN_EMAILS = ['anantisback47@gmail.com', 'service.veloxyra@gmail.com'];
+  const isBootstrappedUser = useMemo(() => {
+    return Boolean(
+      firebaseUser?.emailVerified &&
+        firebaseUser.email &&
+        BOOTSTRAP_ADMIN_EMAILS.includes(firebaseUser.email)
+    );
+  }, [firebaseUser]);
 
   const isAuthorizedAdmin = useMemo(() => {
-    if (mode === 'SANDBOX') return true;
     if (!firebaseUser || !firebaseUser.emailVerified) return false;
-    if (firebaseUser.email && BOOTSTRAP_ADMIN_EMAILS.includes(firebaseUser.email)) return true;
+    if (isBootstrappedUser) return true;
     return (
       systemConfig.allowedAdminUids.includes(firebaseUser.uid) ||
+      ownAdminRecord?.uid === firebaseUser.uid ||
       admins.some((a) => a.uid === firebaseUser.uid)
     );
-  }, [mode, firebaseUser, systemConfig.allowedAdminUids, admins]);
+  }, [firebaseUser, isBootstrappedUser, systemConfig.allowedAdminUids, ownAdminRecord, admins]);
+
+  const deviceVerification = useMemo(() => {
+    return evaluateAdminDeviceVerification(
+      deviceFingerprint.visitorId,
+      firebaseUser?.uid ?? '',
+      ownDevices,
+      ownDevicesLoaded,
+      deviceFingerprint.error
+    );
+  }, [
+    deviceFingerprint.visitorId,
+    deviceFingerprint.error,
+    firebaseUser?.uid,
+    ownDevices,
+    ownDevicesLoaded,
+  ]);
+
+  const isDeviceTrusted = deviceVerification.state === 'TRUSTED';
 
   const currentAdmin: AdminMember = useMemo(() => {
-    if (mode === 'LIVE_FIREBASE' && firebaseUser) {
-      const matched = admins.find((a) => a.uid === firebaseUser.uid || a.email === firebaseUser.email);
-      const isBootstrap =
-        !!firebaseUser.email && BOOTSTRAP_ADMIN_EMAILS.includes(firebaseUser.email);
+    if (firebaseUser) {
+      const matched =
+        admins.find((a) => a.uid === firebaseUser.uid || a.email === firebaseUser.email) ??
+        ownAdminRecord ??
+        undefined;
       return {
         uid: firebaseUser.uid,
-        email: firebaseUser.email ?? 'admin@velorix.gg',
-        role: matched?.role ?? (isBootstrap ? 'SUPER_ADMIN' : 'TOURNAMENT_ADMIN'),
-        displayName: firebaseUser.displayName ?? matched?.displayName ?? 'VeloRix Admin',
+        email: firebaseUser.email ?? '',
+        role: matched?.role ?? (isBootstrappedUser ? 'SUPER_ADMIN' : 'TOURNAMENT_ADMIN'),
+        displayName: firebaseUser.displayName ?? matched?.displayName ?? firebaseUser.email ?? 'Admin',
         photoUrl: adminPhotoOverride || firebaseUser.photoURL || matched?.photoUrl || '',
-        createdAt: matched?.createdAt ?? Date.now(),
+        createdAt: matched?.createdAt ?? 0,
       };
     }
     return {
-      ...INITIAL_ADMINS[0],
-      role: sandboxRole,
-      photoUrl: adminPhotoOverride,
+      uid: '',
+      email: '',
+      role: 'TOURNAMENT_ADMIN',
+      displayName: '',
+      photoUrl: '',
+      createdAt: 0,
     };
-  }, [mode, firebaseUser, admins, sandboxRole, adminPhotoOverride]);
+  }, [firebaseUser, admins, ownAdminRecord, isBootstrappedUser, adminPhotoOverride]);
 
-  // Live Firestore subscriptions when signed in with verified Firebase Admin account
+  const reportSnapshotError = useCallback(
+    (err: unknown, op: OperationType, path: string) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`Firestore ${op} error at ${path}:`, msg);
+      notify('error', `Firestore sync failed (${path}): ${msg}`);
+    },
+    [notify]
+  );
+
+  // Pre-gate identity & device fingerprint verification listeners
+  useEffect(() => {
+    if (
+      !authReady ||
+      mode !== 'LIVE_FIREBASE' ||
+      !firebaseUser ||
+      !firebaseUser.emailVerified ||
+      !isFirebaseConfigured ||
+      !db
+    ) {
+      return;
+    }
+
+    const firestore = db;
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(firestore, 'system_config', 'global'),
+        (snap) => {
+          setSystemConfig(snap.exists() ? (snap.data() as SystemConfig) : EMPTY_SYSTEM_CONFIG);
+        },
+        (err) => reportSnapshotError(err, OperationType.GET, 'system_config/global')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(firestore, 'admins', firebaseUser.uid),
+        (snap) => {
+          setOwnAdminRecord(snap.exists() ? (snap.data() as AdminMember) : null);
+        },
+        (err) => reportSnapshotError(err, OperationType.GET, `admins/${firebaseUser.uid}`)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(firestore, 'admin_devices'),
+          where('uid', '==', firebaseUser.uid),
+          limit(25)
+        ),
+        (snap) => {
+          setOwnDevices(snap.docs.map((d) => d.data() as AdminDevice));
+          setOwnDevicesLoaded(true);
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'admin_devices')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, mode, firebaseUser, reportSnapshotError]);
+
+  // Live Firestore operational subscriptions only after both RBAC AND FingerprintJS trust pass
   useEffect(() => {
     if (
       !authReady ||
       mode !== 'LIVE_FIREBASE' ||
       !firebaseUser ||
       !isAuthorizedAdmin ||
+      !isDeviceTrusted ||
       !isFirebaseConfigured ||
       !db
     ) {
@@ -263,19 +416,29 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         doc(firestore, 'global_app_state', 'latest'),
         (snap) => {
-          if (snap.exists()) setGlobalState(snap.data() as GlobalAppState);
+          setGlobalState(snap.exists() ? (snap.data() as GlobalAppState) : EMPTY_GLOBAL_STATE);
         },
-        (err) => handleFirestoreError(err, OperationType.GET, 'global_app_state/latest')
+        (err) => reportSnapshotError(err, OperationType.GET, 'global_app_state/latest')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        doc(firestore, 'system_config', 'global'),
+        query(collection(firestore, 'admins'), limit(50)),
         (snap) => {
-          if (snap.exists()) setSystemConfig(snap.data() as SystemConfig);
+          setAdmins(snap.docs.map((d) => d.data() as AdminMember));
         },
-        (err) => handleFirestoreError(err, OperationType.GET, 'system_config/global')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'admins')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(firestore, 'admin_devices'), orderBy('lastSeenAt', 'desc'), limit(100)),
+        (snap) => {
+          setAllAdminDevices(snap.docs.map((d) => d.data() as AdminDevice));
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'admin_devices')
       )
     );
 
@@ -283,11 +446,19 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(firestore, 'banners'), orderBy('order', 'asc'), limit(25)),
         (snap) => {
-          if (!snap.empty) {
-            setBanners(snap.docs.map((d) => d.data() as AnnouncementBanner));
-          }
+          setBanners(snap.docs.map((d) => d.data() as AnnouncementBanner));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'banners')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'banners')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(firestore, 'notifications'), orderBy('timestamp', 'desc'), limit(50)),
+        (snap) => {
+          setNotifications(snap.docs.map((d) => d.data() as BroadcastNotification));
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'notifications')
       )
     );
 
@@ -295,11 +466,19 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(firestore, 'tournaments'), orderBy('scheduledAt', 'desc'), limit(50)),
         (snap) => {
-          if (!snap.empty) {
-            setTournaments(snap.docs.map((d) => d.data() as Tournament));
-          }
+          setTournaments(snap.docs.map((d) => d.data() as Tournament));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'tournaments')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'tournaments')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(firestore, 'tournament_history'), orderBy('settledAt', 'desc'), limit(50)),
+        (snap) => {
+          setHistory(snap.docs.map((d) => d.data() as TournamentHistory));
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'tournament_history')
       )
     );
 
@@ -307,11 +486,9 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(firestore, 'transactions'), orderBy('timestamp', 'desc'), limit(100)),
         (snap) => {
-          if (!snap.empty) {
-            setTransactions(snap.docs.map((d) => d.data() as WalletTransaction));
-          }
+          setTransactions(snap.docs.map((d) => d.data() as WalletTransaction));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'transactions')
       )
     );
 
@@ -319,11 +496,9 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(firestore, 'users'), limit(100)),
         (snap) => {
-          if (!snap.empty) {
-            setPlayers(snap.docs.map((d) => d.data() as PlayerProfile));
-          }
+          setPlayers(snap.docs.map((d) => d.data() as PlayerProfile));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'users')
       )
     );
 
@@ -331,25 +506,134 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(firestore, 'support_tickets'), orderBy('updatedAt', 'desc'), limit(50)),
         (snap) => {
-          if (!snap.empty) {
-            setTickets(snap.docs.map((d) => d.data() as SupportTicket));
-          }
+          setTickets(snap.docs.map((d) => d.data() as SupportTicket));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'support_tickets')
+        (err) => reportSnapshotError(err, OperationType.LIST, 'support_tickets')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(firestore, 'account_deletion_requests'), limit(50)),
+        (snap) => {
+          setDeletionRequests(snap.docs.map((d) => d.data() as DpdpDeletionRequest));
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'account_deletion_requests')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(firestore, 'data_export_logs'), limit(50)),
+        (snap) => {
+          setExportLogs(snap.docs.map((d) => d.data() as DpdpExportLog));
+        },
+        (err) => reportSnapshotError(err, OperationType.LIST, 'data_export_logs')
       )
     );
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, mode, firebaseUser, isAuthorizedAdmin]);
+  }, [authReady, mode, firebaseUser, isAuthorizedAdmin, isDeviceTrusted, reportSnapshotError]);
+
+  // Refresh lastSeenAt once per session when a trusted browser unlocks the admin workspace
+  useEffect(() => {
+    const matched = deviceVerification.matchedDevice;
+    if (
+      !isAuthorizedAdmin ||
+      !isDeviceTrusted ||
+      !matched ||
+      !db ||
+      lastSeenSyncedDeviceRef.current === matched.id
+    ) {
+      return;
+    }
+    lastSeenSyncedDeviceRef.current = matched.id;
+    const updated: AdminDevice = {
+      ...matched,
+      confidenceScore: deviceFingerprint.confidenceScore,
+      deviceLabel: deviceFingerprint.deviceLabel || matched.deviceLabel,
+      lastSeenAt: Date.now(),
+    };
+    setDoc(doc(db, 'admin_devices', matched.id), updated).catch(() => {});
+  }, [
+    isAuthorizedAdmin,
+    isDeviceTrusted,
+    deviceVerification.matchedDevice,
+    deviceFingerprint.confidenceScore,
+    deviceFingerprint.deviceLabel,
+  ]);
+
+  // Live roster subcollection listener for currently selected tournament
+  useEffect(() => {
+    if (
+      !activeRosterTournamentId ||
+      mode !== 'LIVE_FIREBASE' ||
+      !isAuthorizedAdmin ||
+      !isDeviceTrusted ||
+      !db
+    ) {
+      return;
+    }
+    const q = query(
+      collection(db, 'admin_match_rosters', activeRosterTournamentId, 'players'),
+      orderBy('slotNumber', 'asc'),
+      limit(100)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        setRosters((prev) => ({
+          ...prev,
+          [activeRosterTournamentId]: snap.docs.map((d) => d.data() as RosterPlayer),
+        }));
+      },
+      (err) =>
+        reportSnapshotError(
+          err,
+          OperationType.LIST,
+          `admin_match_rosters/${activeRosterTournamentId}/players`
+        )
+    );
+  }, [activeRosterTournamentId, mode, isAuthorizedAdmin, isDeviceTrusted, reportSnapshotError]);
+
+  // Live support ticket messages listener
+  useEffect(() => {
+    if (
+      !activeSupportTicketId ||
+      mode !== 'LIVE_FIREBASE' ||
+      !isAuthorizedAdmin ||
+      !isDeviceTrusted ||
+      !db
+    ) {
+      return;
+    }
+    const q = query(
+      collection(db, 'support_tickets', activeSupportTicketId, 'messages'),
+      orderBy('timestamp', 'asc'),
+      limit(100)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        setChatMessages((prev) => ({
+          ...prev,
+          [activeSupportTicketId]: snap.docs.map((d) => d.data() as ChatMessage),
+        }));
+      },
+      (err) =>
+        reportSnapshotError(
+          err,
+          OperationType.LIST,
+          `support_tickets/${activeSupportTicketId}/messages`
+        )
+    );
+  }, [activeSupportTicketId, mode, isAuthorizedAdmin, isDeviceTrusted, reportSnapshotError]);
 
   const signInWithGoogle = useCallback(async () => {
     if (!isFirebaseConfigured || !auth) {
-      notify(
-        'error',
-        'Firebase API key env var (VITE_FIREBASE_API_KEY) is not set in this preview; configure it in Secrets or launch Admin Sandbox.'
-      );
+      notify('error', 'VITE_FIREBASE_API_KEY is not configured in the environment.');
       return;
     }
     try {
@@ -357,15 +641,10 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
       setMode('LIVE_FIREBASE');
-      notify('success', 'Signed in with Google for live Firestore sync.');
+      notify('success', 'Signed in to Velorix Admin.');
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'Google Sign-In failed.');
     }
-  }, [notify]);
-
-  const enterSandboxMode = useCallback(() => {
-    setMode('SANDBOX');
-    notify('success', 'Admin Preview Sandbox active with deterministic VeloRix seed data.');
   }, [notify]);
 
   const logout = useCallback(async () => {
@@ -373,33 +652,130 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await signOut(auth);
     }
     setMode('GATE');
+    setOwnAdminRecord(null);
+    setOwnDevices([]);
+    setOwnDevicesLoaded(false);
+    setAllAdminDevices([]);
+    lastSeenSyncedDeviceRef.current = '';
+    setGlobalState(EMPTY_GLOBAL_STATE);
+    setSystemConfig(EMPTY_SYSTEM_CONFIG);
+    setAdmins([]);
+    setBanners([]);
+    setNotifications([]);
+    setTournaments([]);
+    setRosters({});
+    setHistory([]);
+    setPlayers([]);
+    setTransactions([]);
+    setTickets([]);
+    setChatMessages({});
+    setDeletionRequests([]);
+    setExportLogs([]);
   }, [firebaseUser]);
+
+  const enrollCurrentDevice = useCallback(async () => {
+    if (!firebaseUser || !isAuthorizedAdmin || !db || !deviceFingerprint.visitorId) {
+      notify('error', 'Wait for browser fingerprint calculation before enrolling this device.');
+      return;
+    }
+    const deviceId = buildAdminDeviceId(firebaseUser.uid, deviceFingerprint.visitorId);
+    const nowMs = Date.now();
+    const record: AdminDevice = {
+      id: deviceId,
+      uid: firebaseUser.uid,
+      email: (firebaseUser.email ?? '').slice(0, 256),
+      visitorId: deviceFingerprint.visitorId,
+      confidenceScore: deviceFingerprint.confidenceScore,
+      deviceLabel: deviceFingerprint.deviceLabel || 'Browser',
+      status: isBootstrappedUser ? 'TRUSTED' : 'PENDING',
+      createdAt: deviceVerification.matchedDevice?.createdAt ?? nowMs,
+      lastSeenAt: nowMs,
+    };
+    try {
+      await setDoc(doc(db, 'admin_devices', deviceId), record);
+      notify(
+        'success',
+        record.status === 'TRUSTED'
+          ? 'Browser fingerprint verified and registered as trusted.'
+          : 'Device fingerprint submitted. A Super Admin must approve this browser.'
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Device enrollment failed.');
+    }
+  }, [
+    firebaseUser,
+    isAuthorizedAdmin,
+    deviceFingerprint,
+    isBootstrappedUser,
+    deviceVerification.matchedDevice,
+    notify,
+  ]);
+
+  const requestDeviceApproval = useCallback(async () => {
+    if (!firebaseUser || !isAuthorizedAdmin || !db || !deviceFingerprint.visitorId) {
+      notify('error', 'Browser fingerprint is unavailable.');
+      return;
+    }
+    const deviceId = buildAdminDeviceId(firebaseUser.uid, deviceFingerprint.visitorId);
+    const nowMs = Date.now();
+    const record: AdminDevice = {
+      id: deviceId,
+      uid: firebaseUser.uid,
+      email: (firebaseUser.email ?? '').slice(0, 256),
+      visitorId: deviceFingerprint.visitorId,
+      confidenceScore: deviceFingerprint.confidenceScore,
+      deviceLabel: deviceFingerprint.deviceLabel || 'Browser',
+      status: 'PENDING',
+      createdAt: deviceVerification.matchedDevice?.createdAt ?? nowMs,
+      lastSeenAt: nowMs,
+    };
+    try {
+      await setDoc(doc(db, 'admin_devices', deviceId), record);
+      notify(
+        'success',
+        `Verification request logged (${deviceFingerprint.visitorId.slice(0, 8)}). Approve from a trusted admin browser.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Failed to request device approval.');
+    }
+  }, [firebaseUser, isAuthorizedAdmin, deviceFingerprint, deviceVerification.matchedDevice, notify]);
 
   const commitLiveState = useCallback(
     async (
       eventType: string,
       opts: { tournamentId?: string; affectedUserId?: string } | undefined,
       mutateBatch: (batch: WriteBatch, firestore: Firestore, nextGlobal: GlobalAppState) => void
-    ) => {
+    ): Promise<boolean> => {
+      if (
+        mode !== 'LIVE_FIREBASE' ||
+        !firebaseUser ||
+        !isAuthorizedAdmin ||
+        !isDeviceTrusted ||
+        !isFirebaseConfigured ||
+        !db
+      ) {
+        notify('error', 'Verified admin device and live Firebase session required.');
+        return false;
+      }
       const nextGlobal = buildGlobalAppStatePayload(eventType, globalState.version, opts);
-      setGlobalState(nextGlobal);
-
-      if (mode === 'LIVE_FIREBASE' && firebaseUser && isAuthorizedAdmin && isFirebaseConfigured && db) {
-        const firestore = db;
-        try {
-          const batch = writeBatch(firestore);
-          mutateBatch(batch, firestore, nextGlobal);
-          batch.set(doc(firestore, 'global_app_state', 'latest'), nextGlobal);
-          await batch.commit();
-          if (rtdb) {
-            rtdbSet(rtdbRef(rtdb, 'global_app_state/latest'), nextGlobal).catch(() => {});
-          }
-        } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, 'global_app_state/latest');
+      const firestore = db;
+      try {
+        const batch = writeBatch(firestore);
+        mutateBatch(batch, firestore, nextGlobal);
+        batch.set(doc(firestore, 'global_app_state', 'latest'), nextGlobal);
+        await batch.commit();
+        setGlobalState(nextGlobal);
+        if (rtdb) {
+          rtdbSet(rtdbRef(rtdb, 'global_app_state/latest'), nextGlobal).catch(() => {});
         }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        notify('error', `Write failed: ${msg}`);
+        return false;
       }
     },
-    [globalState.version, mode, firebaseUser, isAuthorizedAdmin]
+    [globalState.version, mode, firebaseUser, isAuthorizedAdmin, isDeviceTrusted, notify]
   );
 
   const requireCapability = useCallback(
@@ -435,11 +811,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         active: true,
       });
 
-      setBanners((prev) => [newBanner, ...prev.map((b, i) => ({ ...b, order: i + 2 }))]);
-      await commitLiveState('BANNER_PUBLISHED', undefined, (batch, firestore) => {
+      const ok = await commitLiveState('BANNER_PUBLISHED', undefined, (batch, firestore) => {
         batch.set(doc(firestore, 'banners', newBanner.id), newBanner);
       });
-      notify('success', `Published live banner (${newBanner.id}) and synced SSOT.`);
+      if (ok) {
+        notify('success', `Published banner (${newBanner.id}).`);
+      }
     },
     [requireCapability, notify, commitLiveState]
   );
@@ -450,11 +827,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = banners.find((b) => b.id === bannerId);
       if (!target) return;
       const updated = { ...target, active: !target.active, updatedAt: Date.now() };
-      setBanners((prev) => prev.map((b) => (b.id === bannerId ? updated : b)));
-      await commitLiveState('BANNER_TOGGLED', undefined, (batch, firestore) => {
+      const ok = await commitLiveState('BANNER_TOGGLED', undefined, (batch, firestore) => {
         batch.set(doc(firestore, 'banners', bannerId), updated);
       });
-      notify('success', `Banner ${updated.active ? 'activated' : 'hidden'} across clients.`);
+      if (ok) {
+        notify('success', `Banner ${updated.active ? 'activated' : 'hidden'}.`);
+      }
     },
     [requireCapability, banners, commitLiveState, notify]
   );
@@ -477,15 +855,16 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isRead: false,
         timestamp: Date.now(),
       };
-      setNotifications((prev) => [notif, ...prev]);
-      await commitLiveState(
+      const ok = await commitLiveState(
         'NOTIFICATION_BROADCAST',
         input.tournamentId ? { tournamentId: input.tournamentId } : undefined,
         (batch, firestore) => {
           batch.set(doc(firestore, 'notifications', notif.id), notif);
         }
       );
-      notify('success', `Broadcast notification ${notif.id} pushed.`);
+      if (ok) {
+        notify('success', `Broadcast notification ${notif.id} sent.`);
+      }
     },
     [requireCapability, notify, commitLiveState]
   );
@@ -496,13 +875,15 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const next: SystemConfig = {
         ...systemConfig,
         ...patch,
+        latestVersion: systemConfig.latestVersion || 'V1-0.0-Dev',
         updatedAt: Date.now(),
       };
-      setSystemConfig(next);
-      await commitLiveState(eventType, undefined, (batch, firestore) => {
+      const ok = await commitLiveState(eventType, undefined, (batch, firestore) => {
         batch.set(doc(firestore, 'system_config', 'global'), next);
       });
-      notify('success', 'System configuration saved and broadcast via SSOT.');
+      if (ok) {
+        notify('success', 'System configuration updated.');
+      }
     },
     [requireCapability, systemConfig, commitLiveState, notify]
   );
@@ -531,12 +912,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         tieBreakMode: input.tieBreakMode,
         updatedAt: nowMs,
       };
-      setTournaments((prev) => [t, ...prev]);
-      setRosters((prev) => ({ ...prev, [t.id]: [] }));
-      await commitLiveState('TOURNAMENT_CREATED', { tournamentId: t.id }, (batch, firestore) => {
+      const ok = await commitLiveState('TOURNAMENT_CREATED', { tournamentId: t.id }, (batch, firestore) => {
         batch.set(doc(firestore, 'tournaments', t.id), t);
       });
-      notify('success', `Created tournament ${t.title}.`);
+      if (ok) {
+        notify('success', `Created tournament ${t.title}.`);
+      }
     },
     [requireCapability, notify, commitLiveState]
   );
@@ -547,11 +928,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = tournaments.find((t) => t.id === tournamentId);
       if (!target) return;
       const updated = { ...target, status, updatedAt: Date.now() };
-      setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updated : t)));
-      await commitLiveState('TOURNAMENT_STATUS_UPDATED', { tournamentId }, (batch, firestore) => {
+      const ok = await commitLiveState('TOURNAMENT_STATUS_UPDATED', { tournamentId }, (batch, firestore) => {
         batch.set(doc(firestore, 'tournaments', tournamentId), updated);
       });
-      notify('success', `${target.title} moved to ${status}.`);
+      if (ok) {
+        notify('success', `${target.title} moved to ${status}.`);
+      }
     },
     [requireCapability, tournaments, commitLiveState, notify]
   );
@@ -567,11 +949,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         roomPass: roomPass.trim().slice(0, 64),
         updatedAt: Date.now(),
       };
-      setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updated : t)));
-      await commitLiveState('ROOM_CREDENTIALS_UPDATED', { tournamentId }, (batch, firestore) => {
+      const ok = await commitLiveState('ROOM_CREDENTIALS_UPDATED', { tournamentId }, (batch, firestore) => {
         batch.set(doc(firestore, 'tournaments', tournamentId), updated);
       });
-      notify('success', `Updated room credentials for ${target.title}.`);
+      if (ok) {
+        notify('success', `Updated room credentials for ${target.title}.`);
+      }
     },
     [requireCapability, tournaments, commitLiveState, notify]
   );
@@ -580,29 +963,23 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (tournamentId: string, uid: string, rank: number, kills: number) => {
       if (!requireCapability('MANAGE_TOURNAMENTS')) return;
       const current = rosters[tournamentId] ?? [];
-      const updatedList = current.map((p) =>
-        p.uid === uid
-          ? {
-              ...p,
-              rank: Math.max(1, Math.floor(rank)),
-              kills: Math.max(0, Math.floor(kills)),
-            }
-          : p
+      const targetPlayer = current.find((p) => p.uid === uid);
+      if (!targetPlayer) return;
+      const updatedPlayer: RosterPlayer = {
+        ...targetPlayer,
+        rank: Math.max(1, Math.floor(rank)),
+        kills: Math.max(0, Math.floor(kills)),
+      };
+      await commitLiveState(
+        'ROSTER_SCORE_UPDATED',
+        { tournamentId, affectedUserId: uid },
+        (batch, firestore) => {
+          batch.set(
+            doc(firestore, 'admin_match_rosters', tournamentId, 'players', uid),
+            updatedPlayer
+          );
+        }
       );
-      setRosters((prev) => ({ ...prev, [tournamentId]: updatedList }));
-      const targetPlayer = updatedList.find((p) => p.uid === uid);
-      if (targetPlayer) {
-        await commitLiveState(
-          'ROSTER_SCORE_UPDATED',
-          { tournamentId, affectedUserId: uid },
-          (batch, firestore) => {
-            batch.set(
-              doc(firestore, 'admin_match_rosters', tournamentId, 'players', uid),
-              targetPlayer
-            );
-          }
-        );
-      }
     },
     [requireCapability, rosters, commitLiveState]
   );
@@ -657,32 +1034,7 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
           timestamp: nowMs,
         }));
 
-      setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-      setRosters((prev) => ({
-        ...prev,
-        [tournamentId]: roster.map((p) => {
-          const matched = standings.find((s) => s.uid === p.uid);
-          return matched ? { ...p, rank: matched.rank, prizeWon: matched.prizeWon } : p;
-        }),
-      }));
-      setHistory((prev) => [historyDoc, ...prev.filter((h) => h.tournamentId !== tournamentId)]);
-      setPlayers((prev) =>
-        prev.map((pl) => {
-          const won = standings.find((s) => s.uid === pl.uid);
-          if (!won) return pl;
-          return {
-            ...pl,
-            walletBalance: Math.round((pl.walletBalance + won.prizeWon) * 100) / 100,
-            matchesPlayed: pl.matchesPlayed + 1,
-            wins: pl.wins + (won.rank === 1 ? 1 : 0),
-            kills: pl.kills + won.kills,
-            updatedAt: nowMs,
-          };
-        })
-      );
-      setTransactions((prev) => [...newTransactions, ...prev]);
-
-      await commitLiveState('TOURNAMENT_SETTLED', { tournamentId }, (batch, firestore) => {
+      const ok = await commitLiveState('TOURNAMENT_SETTLED', { tournamentId }, (batch, firestore) => {
         batch.set(doc(firestore, 'tournaments', tournamentId), updatedTournament);
         batch.set(doc(firestore, 'tournament_history', tournamentId), historyDoc);
         for (const tx of newTransactions) {
@@ -690,7 +1042,9 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       });
 
-      notify('success', `Settled ${target.title} (${tieBreakMode}) · ₹${totalPayout} distributed.`);
+      if (ok) {
+        notify('success', `Settled ${target.title} (${tieBreakMode}) · ₹${totalPayout} distributed.`);
+      }
     },
     [requireCapability, tournaments, rosters, commitLiveState, notify]
   );
@@ -724,10 +1078,7 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: nowMs,
       };
 
-      setTransactions((prev) => prev.map((t) => (t.id === txId ? updatedTx : t)));
-      setPlayers((prev) => prev.map((p) => (p.uid === player.uid ? updatedPlayer : p)));
-
-      await commitLiveState(
+      const ok = await commitLiveState(
         `ESCROW_${decision}`,
         { affectedUserId: player.uid },
         (batch, firestore) => {
@@ -736,10 +1087,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       );
 
-      notify(
-        'success',
-        `${decision === 'APPROVE' ? 'Approved' : 'Rejected'} ${tx.type} (${tx.id}) for ${player.inGameName}.`
-      );
+      if (ok) {
+        notify(
+          'success',
+          `${decision === 'APPROVE' ? 'Approved' : 'Rejected'} ${tx.type} (${tx.id}) for ${player.inGameName}.`
+        );
+      }
     },
     [requireCapability, transactions, players, commitLiveState, notify]
   );
@@ -757,11 +1110,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...patch,
         updatedAt: Date.now(),
       };
-      setPlayers((prev) => prev.map((p) => (p.uid === uid ? updated : p)));
-      await commitLiveState('PLAYER_MODERATED', { affectedUserId: uid }, (batch, firestore) => {
+      const ok = await commitLiveState('PLAYER_MODERATED', { affectedUserId: uid }, (batch, firestore) => {
         batch.set(doc(firestore, 'users', uid), updated);
       });
-      notify('success', `Updated profile for ${updated.inGameName}.`);
+      if (ok) {
+        notify('success', `Updated profile for ${updated.inGameName}.`);
+      }
     },
     [requireCapability, players, commitLiveState, notify]
   );
@@ -772,15 +1126,16 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = tickets.find((t) => t.id === ticketId);
       if (!target) return;
       const updated = { ...target, status, updatedAt: Date.now() };
-      setTickets((prev) => prev.map((t) => (t.id === ticketId ? updated : t)));
-      await commitLiveState(
+      const ok = await commitLiveState(
         'TICKET_UPDATED',
         { affectedUserId: target.userId },
         (batch, firestore) => {
           batch.set(doc(firestore, 'support_tickets', ticketId), updated);
         }
       );
-      notify('success', `Ticket ${target.ticketCode} marked ${status}.`);
+      if (ok) {
+        notify('success', `Ticket ${target.ticketCode} marked ${status}.`);
+      }
     },
     [requireCapability, tickets, commitLiveState, notify]
   );
@@ -807,12 +1162,6 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: nowMs,
       };
 
-      setChatMessages((prev) => ({
-        ...prev,
-        [ticketId]: [...(prev[ticketId] ?? []), msg],
-      }));
-      setTickets((prev) => prev.map((t) => (t.id === ticketId ? updatedTicket : t)));
-
       await commitLiveState(
         'SUPPORT_REPLY',
         { affectedUserId: ticket.userId },
@@ -831,16 +1180,12 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = deletionRequests.find((d) => d.uid === uid);
       if (!target) return;
       const updated = { ...target, status };
-      setDeletionRequests((prev) => prev.map((d) => (d.uid === uid ? updated : d)));
-      if (status === 'COMPLETED') {
-        setPlayers((prev) =>
-          prev.map((p) => (p.uid === uid ? { ...p, status: 'BANNED' as PlayerStatus } : p))
-        );
-      }
-      await commitLiveState('DPDP_DELETION_UPDATED', { affectedUserId: uid }, (batch, firestore) => {
+      const ok = await commitLiveState('DPDP_DELETION_UPDATED', { affectedUserId: uid }, (batch, firestore) => {
         batch.set(doc(firestore, 'account_deletion_requests', uid), updated);
       });
-      notify('success', `DPDP deletion request for ${target.username} set to ${status}.`);
+      if (ok) {
+        notify('success', `DPDP deletion request for ${target.username} set to ${status}.`);
+      }
     },
     [requireCapability, deletionRequests, commitLiveState, notify]
   );
@@ -851,17 +1196,72 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = exportLogs.find((e) => e.id === exportId);
       if (!target) return;
       const updated: DpdpExportLog = { ...target, status: 'DELIVERED' };
-      setExportLogs((prev) => prev.map((e) => (e.id === exportId ? updated : e)));
-      await commitLiveState(
+      const ok = await commitLiveState(
         'DPDP_EXPORT_DELIVERED',
         { affectedUserId: target.uid },
         (batch, firestore) => {
           batch.set(doc(firestore, 'data_export_logs', exportId), updated);
         }
       );
-      notify('success', `Data export ${exportId} marked DELIVERED.`);
+      if (ok) {
+        notify('success', `Data export ${exportId} marked DELIVERED.`);
+      }
     },
     [requireCapability, exportLogs, commitLiveState, notify]
+  );
+
+  const approveAdminDevice = useCallback(
+    async (deviceId: string) => {
+      if (!isBootstrappedUser) {
+        notify('error', 'Only bootstrapped Super Admins can approve admin devices.');
+        return;
+      }
+      const target = allAdminDevices.find((d) => d.id === deviceId);
+      if (!target) return;
+      const updated: AdminDevice = {
+        ...target,
+        status: 'TRUSTED',
+        lastSeenAt: Date.now(),
+      };
+      const ok = await commitLiveState(
+        'ADMIN_DEVICE_APPROVED',
+        { affectedUserId: target.uid },
+        (batch, firestore) => {
+          batch.set(doc(firestore, 'admin_devices', deviceId), updated);
+        }
+      );
+      if (ok) {
+        notify('success', `Approved device ${target.visitorId.slice(0, 8)} (${target.email}).`);
+      }
+    },
+    [isBootstrappedUser, allAdminDevices, commitLiveState, notify]
+  );
+
+  const revokeAdminDevice = useCallback(
+    async (deviceId: string) => {
+      const target = allAdminDevices.find((d) => d.id === deviceId);
+      if (!target) return;
+      if (!isBootstrappedUser && target.uid !== firebaseUser?.uid) {
+        notify('error', 'Only Super Admins can revoke another admin device.');
+        return;
+      }
+      const updated: AdminDevice = {
+        ...target,
+        status: 'REVOKED',
+        lastSeenAt: Date.now(),
+      };
+      const ok = await commitLiveState(
+        'ADMIN_DEVICE_REVOKED',
+        { affectedUserId: target.uid },
+        (batch, firestore) => {
+          batch.set(doc(firestore, 'admin_devices', deviceId), updated);
+        }
+      );
+      if (ok) {
+        notify('success', `Revoked device ${target.visitorId.slice(0, 8)} (${target.email}).`);
+      }
+    },
+    [allAdminDevices, isBootstrappedUser, firebaseUser?.uid, commitLiveState, notify]
   );
 
   const value: VelorixContextValue = {
@@ -870,9 +1270,15 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     mode,
     isAuthorizedAdmin,
     currentAdmin,
-    setActiveAdminRole: setSandboxRole,
+    deviceFingerprint,
+    deviceVerification,
+    adminDevices: allAdminDevices,
+    refreshFingerprint,
+    enrollCurrentDevice,
+    requestDeviceApproval,
+    approveAdminDevice,
+    revokeAdminDevice,
     updateAdminPhotoUrl: setAdminPhotoOverride,
-    enterSandboxMode,
     signInWithGoogle,
     logout,
     feedback,
@@ -892,6 +1298,9 @@ export const VelorixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     chatMessages,
     deletionRequests,
     exportLogs,
+
+    setActiveRosterTournamentId,
+    setActiveSupportTicketId,
 
     publishBanner,
     toggleBannerActive,

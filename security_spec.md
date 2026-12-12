@@ -20,3 +20,4 @@
 10. **Orphaned Chat Message**: Sending a chat message under a non-existent `support_tickets/{ticketId}` -> rejected by `exists()` parent gate.
 11. **Chat Impersonation**: Player sends a message in `support_tickets/{id}/messages` with `senderRole: "ADMIN"` -> `PERMISSION_DENIED`.
 12. **Unbounded Array Injection**: Sending 500 items in `standings` or `allowedAdminUids` -> rejected by `.size() <= 100`.
+13. **Device Fingerprint Tampering**: Unprivileged user or non-bootstrap admin attempts to self-create or mutate `admin_devices/{id}` to `status: "TRUSTED"` or rewrite `visitorId` -> rejected by `isBootstrappedAdmin()` / immutable `visitorId` guard.

@@ -22,7 +22,14 @@
       ]
     },
     "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "include": [
+    "src",
+    "firestore.rules.test.ts",
+    "vite.config.ts",
+    "fingerprintjs-5.3.0/src/global.d.ts"
+  ],
+  "exclude": ["dist", "fingerprintjs-5.3.0/**/*.test.ts"]
 }

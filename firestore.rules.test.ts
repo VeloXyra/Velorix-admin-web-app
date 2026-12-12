@@ -23,6 +23,8 @@ test('firestore.rules enforces global deny, Eight Pillars, and all blueprint col
 
   // ID Poisoning guard
   assert.match(rules, /function isValidId\(id\)/);
+  assert.match(rules, /function isValidAdminDevice\(data\)/);
+  assert.match(rules, /match \/admin_devices\/\{deviceId\}/);
 
   // No blanket isSignedIn() list rules
   assert.doesNotMatch(rules, /allow list:\s*if\s*isSignedIn\(\)\s*;/);

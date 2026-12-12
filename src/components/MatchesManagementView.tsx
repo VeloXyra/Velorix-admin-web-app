@@ -49,6 +49,7 @@ export const MatchesManagementView: React.FC = () => {
     tournaments,
     rosters,
     history,
+    setActiveRosterTournamentId,
     createTournament,
     updateTournamentStatus,
     updateRoomCredentials,
@@ -58,7 +59,7 @@ export const MatchesManagementView: React.FC = () => {
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | TournamentStatus>('ALL');
   const [matchSearch, setMatchSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string>(tournaments[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string>('');
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   // Create tournament form state
@@ -96,12 +97,16 @@ export const MatchesManagementView: React.FC = () => {
   );
 
   useEffect(() => {
+    setActiveRosterTournamentId(selected?.id ?? '');
     if (selected) {
       setRoomIdDraft(selected.roomId);
       setRoomPassDraft(selected.roomPass);
       setSettlementTieMode(selected.tieBreakMode);
+    } else {
+      setRoomIdDraft('');
+      setRoomPassDraft('');
     }
-  }, [selected?.id, selected?.roomId, selected?.roomPass, selected?.tieBreakMode]);
+  }, [selected?.id, selected?.roomId, selected?.roomPass, selected?.tieBreakMode, setActiveRosterTournamentId]);
 
   const activeRoster = selected ? rosters[selected.id] ?? [] : [];
   const payoutPreview = useMemo(() => {
@@ -354,18 +359,22 @@ export const MatchesManagementView: React.FC = () => {
           {filteredTournaments.length === 0 ? (
             <div className="rounded-xl geist-card p-6 text-center space-y-2">
               <p className="text-sm text-[#666666] dark:text-[#A1A1A1]">
-                No tournaments match the active filter.
+                {tournaments.length === 0
+                  ? 'No tournaments found in Firestore yet.'
+                  : 'No tournaments match the active filter.'}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('ALL');
-                  setMatchSearch('');
-                }}
-                className="text-xs font-medium text-[#171717] dark:text-[#EDEDED] underline underline-offset-4"
-              >
-                Reset filters
-              </button>
+              {tournaments.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('ALL');
+                    setMatchSearch('');
+                  }}
+                  className="text-xs font-medium text-[#171717] dark:text-[#EDEDED] underline underline-offset-4"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-2">
@@ -701,29 +710,35 @@ export const MatchesManagementView: React.FC = () => {
       {/* Settled History Ledger */}
       <section className="rounded-xl geist-card p-5">
         <h3 className="text-base font-semibold text-[#171717] dark:text-[#EDEDED] mb-3">
-          Recent Settled Tournament History ({history.length})
+          Settled Tournament History ({history.length})
         </h3>
-        <div className="space-y-3">
-          {history.map((h) => (
-            <div
-              key={h.tournamentId}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 border-b last:border-b-0 border-[#EBEBEB] dark:border-[#242424]"
-            >
-              <div>
-                <div className="text-sm font-medium text-[#171717] dark:text-[#EDEDED]">
-                  {h.title}
+        {history.length === 0 ? (
+          <p className="text-xs text-[#666666] dark:text-[#A1A1A1]">
+            No settled tournaments recorded yet.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {history.map((h) => (
+              <div
+                key={h.tournamentId}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 border-b last:border-b-0 border-[#EBEBEB] dark:border-[#242424]"
+              >
+                <div>
+                  <div className="text-sm font-medium text-[#171717] dark:text-[#EDEDED]">
+                    {h.title}
+                  </div>
+                  <div className="text-xs text-[#666666] dark:text-[#A1A1A1] font-mono">
+                    {formatEnumLabel(h.tieBreakMode)} ·{' '}
+                    {h.standings.slice(0, 3).map((s) => `#${s.rank} ${s.inGameName}`).join(' · ')}
+                  </div>
                 </div>
-                <div className="text-xs text-[#666666] dark:text-[#A1A1A1] font-mono">
-                  {formatEnumLabel(h.tieBreakMode)} ·{' '}
-                  {h.standings.slice(0, 3).map((s) => `#${s.rank} ${s.inGameName}`).join(' · ')}
+                <div className="text-sm font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                  {formatInr(h.totalPayout)} settled
                 </div>
               </div>
-              <div className="text-sm font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-                {formatInr(h.totalPayout)} settled
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

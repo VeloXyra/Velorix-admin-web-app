@@ -1,5 +1,8 @@
 import type {
+  AdminDevice,
+  AdminDeviceVerificationState,
   AdminRole,
+  AnalyticsPoint,
   AnnouncementBanner,
   BannerActionType,
   BannerCategory,
@@ -8,6 +11,7 @@ import type {
   RosterPlayer,
   StandingEntry,
   TieBreakMode,
+  Tournament,
   WalletTransaction,
 } from '../types';
 
@@ -318,4 +322,142 @@ export function getAvatarInitials(name: string): string {
   }
   return single.toUpperCase();
 }
+
+export function computeSevenDayAnalytics(
+  transactions: WalletTransaction[],
+  tournaments: Tournament[],
+  nowMs = Date.now()
+): AnalyticsPoint[] {
+  const DAY_MS = 86_400_000;
+  const endDate = new Date(nowMs);
+  endDate.setHours(0, 0, 0, 0);
+
+  const buckets = new Map<
+    string,
+    { label: string; volumeInr: number; participantsCount: number; maxSlots: number }
+  >();
+  const orderedKeys: string[] = [];
+
+  for (let offset = 6; offset >= 0; offset--) {
+    const day = new Date(endDate.getTime() - offset * DAY_MS);
+    const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(
+      day.getDate()
+    ).padStart(2, '0')}`;
+    const label = day.toLocaleDateString('en-US', { weekday: 'short' });
+    orderedKeys.push(key);
+    buckets.set(key, { label, volumeInr: 0, participantsCount: 0, maxSlots: 0 });
+  }
+
+  for (const tx of transactions) {
+    if (tx.status !== 'COMPLETED') continue;
+    if (tx.type !== 'DEPOSIT' && tx.type !== 'ENTRY_FEE' && tx.type !== 'PRIZE') continue;
+    const d = new Date(tx.timestamp);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.volumeInr = Math.round((bucket.volumeInr + tx.amount) * 100) / 100;
+    }
+  }
+
+  for (const trn of tournaments) {
+    if (trn.status === 'CANCELLED' || trn.status === 'DRAFT') continue;
+    const d = new Date(trn.scheduledAt);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.participantsCount += Math.max(0, trn.filledSlots);
+      bucket.maxSlots += Math.max(0, trn.maxSlots);
+    }
+  }
+
+  return orderedKeys.map((dateKey) => {
+    const b = buckets.get(dateKey)!;
+    const fillRatePct =
+      b.maxSlots > 0 ? Math.min(100, Math.round((b.participantsCount / b.maxSlots) * 100)) : 0;
+    return {
+      label: b.label,
+      dateKey,
+      volumeInr: b.volumeInr,
+      participantsCount: b.participantsCount,
+      fillRatePct,
+    };
+  });
+}
+
+export function buildAdminDeviceId(uid: string, visitorId: string): string {
+  return sanitizeId(`${uid}_${visitorId}`);
+}
+
+export function summarizeDeviceLabel(userAgent: string): string {
+  const ua = userAgent || '';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Unknown OS';
+  if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} · ${os}`.slice(0, 128);
+}
+
+export function formatVisitorIdPreview(visitorId: string): string {
+  const clean = visitorId.trim();
+  if (!clean) return 'Unavailable';
+  if (clean.length <= 16) return clean;
+  return `${clean.slice(0, 6)}…${clean.slice(-6)}`;
+}
+
+export function evaluateAdminDeviceVerification(
+  visitorId: string,
+  adminUid: string,
+  devices: AdminDevice[],
+  devicesLoaded: boolean,
+  fingerprintError?: string
+): {
+  state: AdminDeviceVerificationState;
+  matchedDevice: AdminDevice | null;
+  trustedCountForAdmin: number;
+} {
+  if (fingerprintError) {
+    return { state: 'UNAVAILABLE', matchedDevice: null, trustedCountForAdmin: 0 };
+  }
+  if (!visitorId || !adminUid || !devicesLoaded) {
+    return { state: 'LOADING', matchedDevice: null, trustedCountForAdmin: 0 };
+  }
+
+  const adminScopedDevices = devices.filter((d) => d.uid === adminUid);
+  const trustedCountForAdmin = adminScopedDevices.filter((d) => d.status === 'TRUSTED').length;
+  const matchedDevice =
+    adminScopedDevices.find((d) => d.visitorId === visitorId) ?? null;
+
+  if (matchedDevice) {
+    if (matchedDevice.status === 'REVOKED') {
+      return { state: 'REVOKED', matchedDevice, trustedCountForAdmin };
+    }
+    if (matchedDevice.status === 'TRUSTED') {
+      return { state: 'TRUSTED', matchedDevice, trustedCountForAdmin };
+    }
+    if (trustedCountForAdmin === 0) {
+      return { state: 'ENROLL_REQUIRED', matchedDevice, trustedCountForAdmin };
+    }
+    return { state: 'PENDING_APPROVAL', matchedDevice, trustedCountForAdmin };
+  }
+
+  if (trustedCountForAdmin === 0) {
+    return { state: 'ENROLL_REQUIRED', matchedDevice: null, trustedCountForAdmin: 0 };
+  }
+
+  return { state: 'PENDING_APPROVAL', matchedDevice: null, trustedCountForAdmin };
+}
+
 
